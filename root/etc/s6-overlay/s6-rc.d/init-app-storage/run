@@ -1,0 +1,27 @@
+#!/usr/bin/with-contenv bash
+set -euo pipefail
+
+fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+[[ $(id -u abc) == "$((10#$PUID))" && $(id -g abc) == "$((10#$PGID))" ]] ||
+    fail 'The abc account does not match PUID/PGID'
+
+if [[ $CHOWN_MODE == auto ]] && ! s6-setuidgid abc test -w /data; then
+    [[ -d /data && ! -L /data ]] || fail 'Expected a real directory at /data'
+    # Pin the directory so ownership changes can only affect the inspected directory.
+    exec {fd}</data
+    pinned="/proc/self/fd/$fd"
+    [[ $(readlink -- "$pinned") == /data ]] || fail 'Data directory changed'
+    if [[ $(stat -Lc '%u' -- "$pinned") == 0 ]]; then
+        entries=$(ls -A -- "$pinned/")
+        if [[ -z $entries ]]; then
+            chown -- "$PUID:$PGID" "$pinned"
+        fi
+    fi
+    exec {fd}<&-
+fi
+if ! s6-setuidgid abc bash -c '[[ -d /data && -w /data && -x /data ]]'; then
+    fail 'Cannot write to /data. Match PUID/PGID to the existing owner or correct permissions on the host.'
+fi
+if ! s6-setuidgid abc test -r /etc/monlook/config.yaml; then
+    fail 'Cannot read /etc/monlook/config.yaml as the configured PUID/PGID.'
+fi

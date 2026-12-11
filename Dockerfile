@@ -1,17 +1,19 @@
-FROM golang:1.24-trixie AS build
+# syntax=docker/dockerfile:1
+FROM golang:1.24-alpine AS build
+RUN apk add --no-cache build-base
 WORKDIR /src
-COPY go.mod go.sum *.go ./
+COPY go.mod go.sum ./
+RUN go mod download
+COPY *.go ./
 COPY web ./web
-RUN go build -trimpath -ldflags="-s -w" -o /monlook .
+RUN CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o /monlook .
 
-FROM debian:trixie-slim
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates \
-    && rm -rf /var/lib/apt/lists/* \
-    && mkdir -p /data \
-    && chown 65532:65532 /data
-COPY --from=build /monlook /usr/local/bin/monlook
-USER 65532:65532
+FROM ghcr.io/linuxserver/baseimage-alpine:3.24@sha256:9422d2bfe642ec27ee974bf58add50e4b3b9b5d15eeb41af0844e3cbc3e8f3e3
+RUN apk upgrade --no-cache \
+    && install -d -m 0750 /data
+COPY --from=build --chown=0:0 --chmod=0555 /monlook /usr/local/bin/monlook
+COPY --chown=0:0 root/ /
+ENV PUID=1000 PGID=1000 UMASK=027 TZ=UTC CHOWN_MODE=auto \
+    S6_BEHAVIOUR_IF_STAGE2_FAILS=2 S6_SERVICES_GRACETIME=20000
 EXPOSE 8080
 VOLUME ["/data"]
-ENTRYPOINT ["monlook", "-config", "/etc/monlook/config.yaml"]

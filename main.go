@@ -323,7 +323,7 @@ func (a *app) page(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; manifest-src 'self'; img-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 	w.WriteHeader(status)
 	html.WriteTo(w)
 }
@@ -334,7 +334,14 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("GET /events", a.page)
 	mux.HandleFunc("GET /history", a.page)
 	mux.HandleFunc("GET /server", a.page)
-	for name, contentType := range map[string]string{"style.css": "text/css", "refresh.js": "text/javascript", "theme.js": "text/javascript"} {
+	for name, contentType := range map[string]string{
+		"style.css":            "text/css",
+		"refresh.js":           "text/javascript",
+		"theme.js":             "text/javascript",
+		"manifest.webmanifest": "application/manifest+json",
+		"icon-192.png":         "image/png",
+		"icon-512.png":         "image/png",
+	} {
 		data, err := assets.ReadFile("web/" + name)
 		if err != nil {
 			panic(err)

@@ -4,47 +4,62 @@ Monlook is a read-only dashboard for one or more Monit instances. It polls
 `GET /_status?format=xml&level=full` on startup and every 60 seconds. Go renders
 the dashboard as HTML. The reverse proxy handles browser authentication.
 
+![Monlook dashboard overview with sample Monit data](docs/dashboard.png)
+
 ## Run with Docker Compose
 
-Copy the example files and set each Monit URL in `config.yaml` to an address
-reachable from the container. Use a stable instance ID to retain its history
-across name or address changes.
+Copy the example files from the repository root.
 
 ```sh
 cp config.example.yaml config.yaml
 cp .env.example .env
 ```
 
-Set `MONLOOK_NETWORK` in `.env` to the Docker network shared with your reverse
-proxy. It defaults to `home_internal`. If you are setting up a new network,
-create it first with `docker network create home_internal` or use the name you
-set in `.env`.
+In `config.yaml`, set each Monit URL to an address reachable from the
+container. Keep the example's `0.0.0.0:8080` listen address and
+`/data/monlook.db` database path. Use a stable instance ID to retain history
+across name or address changes.
+
+If Monit requires HTTP Basic authentication, set `username` and
+`password_env: MONLOOK_MONIT_PASSWORD` in `config.yaml`, then set
+`MONLOOK_MONIT_PASSWORD` in `.env`.
+
+Set `MONLOOK_NETWORK` in `.env` to an existing Docker network. For a containerized
+reverse proxy, use the same network as the proxy. The default is
+`home_internal`. If you need to create that network, run
+`docker network create home_internal`.
+
+### Choose where to store history
+
+Leave `MONLOOK_DATA_DIR` empty to use the `monlook-data` named volume. To
+bind-mount a host directory, use an absolute path or a path starting with
+`./`, such as `MONLOOK_DATA_DIR=./monlook-data`.
+
+`PUID` and `PGID` default to `1000`, as in CookIndex. Set them in `.env` to
+match the owner of your data directory. For an existing volume owned by the
+original Monlook image, use `PUID=65532` and `PGID=65532`. The configured user
+needs read access to the read-only `config.yaml` mount and write access to
+`/data`. With `CHOWN_MODE=auto`, startup can take ownership of an empty,
+root-owned data directory. Use `CHOWN_MODE=none` to manage ownership yourself.
+`UMASK` sets the creation mask for new files and `TZ` sets the time zone.
+
+### Start or update Monlook
+
+Compose pulls `ghcr.io/malwikl/monlook:latest` by default. Set
+`MONLOOK_VERSION=0.2.0` in `.env` to pin that release. Images are available for
+Linux AMD64 and ARM64.
 
 ```sh
 docker compose pull
 docker compose up -d
 ```
 
-Open <http://127.0.0.1:8080/> locally. Use `monlook:8080` as the authenticated
-upstream for a reverse proxy on the shared Docker network. Serve Monlook at the
-root of its own hostname. Compose mounts the config read-only and stores SQLite
-history in a named volume. The image runs as UID 65532 and needs read access to
-the mounted config and write access to its data directory.
+Open <http://127.0.0.1:8080/> locally. Change `MONLOOK_PORT` in `.env` if
+port 8080 is in use. For a reverse proxy on the shared Docker network, use
+`monlook:8080` as the authenticated upstream and serve Monlook at the root of
+its own hostname. View startup logs with `docker compose logs monlook`.
 
-For Monit HTTP Basic authentication, set `username` and
-`password_env: MONLOOK_MONIT_PASSWORD` in `config.yaml`, then set
-`MONLOOK_MONIT_PASSWORD` in `.env`. To use another password variable, add it
-to the Compose service's `environment` mapping.
-
-The YAML configuration uses the keys shown in the example. `listen` defaults to
-`127.0.0.1:8080` and `database` defaults to `monlook.db`. Keep the example's
-`0.0.0.0:8080` and `/data/monlook.db` settings when running Compose.
-
-The Compose file pulls `ghcr.io/malwikl/monlook:latest` by default. Set
-`MONLOOK_VERSION=0.1.0` in `.env` to pin a release. GitHub Actions publishes
-Linux AMD64 and ARM64 images when a GitHub release is published.
-
-To build and run from source, use:
+To build the image from source and run it with Compose, use the local tag.
 
 ```sh
 docker build -t ghcr.io/malwikl/monlook:local .
