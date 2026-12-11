@@ -1,0 +1,224 @@
+package main
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const sample = `<?xml version="1.0" encoding="ISO-8859-1"?>
+<monit><server><localhostname>lab</localhostname><version>5.34.3</version></server>
+<platform><name>Linux</name><cpu>8</cpu></platform>
+<service type="5"><name>system</name><status>0</status><monitor>1</monitor>
+<system><cpu><user>7.5</user><system>1.5</system></cpu><memory><percent>20</percent></memory>
+<swap><percent>0</percent></swap></system></service>
+<service type="0"><name>root</name><status>0</status><monitor>1</monitor>
+<block><percent>54.1</percent></block><inode><percent>6</percent></inode></service>
+<service type="7"><name>filesystem-storage</name><status>0</status><monitor>1</monitor>
+<program><output><![CDATA[filesystem-storage: OK — /mnt/Storage (/dev/test): mounted rw; space 65.5% used; inodes 3.2% used]]></output></program></service>
+<service type="7"><name>apt-updates</name><status>0</status><monitor>1</monitor>
+<program><output><![CDATA[No updates]]></output></program></service>
+<service type="4"><name>web &amp; mail</name><status>0</status><monitor>1</monitor>
+<port><hostname>example.test</hostname><portnumber>443</portnumber><protocol>HTTP</protocol>
+<type>TCPSSL</type><responsetime>0.010000</responsetime><certificate><valid>4</valid></certificate></port></service>
+<service type="7"><name>host-security-updates</name><status>0</status><monitor>1</monitor>
+<program><status>0</status><output><![CDATA[1 pending · <script> — reboot suggested]]></output></program></service>
+<service type="2"><name>backup-marker</name><status>0</status><monitor>1</monitor>
+<timestamps><modify>1700000000</modify></timestamps></service></monit>`
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestNativeXMLDashboardAndHistory(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	configText := `listen: "127.0.0.1:8080"
+instances:
+  - id: lab
+    name: Lab host
+    url: https://monit.example.test
+    username: reader
+    password_env: MONLOOK_TEST_PASSWORD
+`
+	t.Setenv("MONLOOK_TEST_PASSWORD", "test password")
+	if err := os.WriteFile(path, []byte(configText), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := readConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := filepath.Join(dir, "history.db")
+	h, err := openHistory(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { h.close() })
+
+	response := strings.ReplaceAll(sample, "·", "\xb7")
+	code := http.StatusOK
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		user, password, ok := r.BasicAuth()
+		if r.Method != "GET" || r.URL.RequestURI() != "/_status?format=xml&level=full" ||
+			!ok || user != "reader" || password != "test password" {
+			t.Fatalf("unexpected Monit request %s %s", r.Method, r.URL)
+		}
+		return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader(response))}, nil
+	})}
+	a := &app{cfg: cfg, history: h, client: client, state: map[string]snapshot{}}
+	handler := a.routes()
+	assertPage := func(path string, expected ...string) string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s returned %d: %s", path, w.Code, w.Body)
+		}
+		for _, want := range expected {
+			if !strings.Contains(w.Body.String(), want) {
+				t.Errorf("%s missing %q in %s", path, want, w.Body)
+			}
+		}
+		return w.Body.String()
+	}
+	refresh := func() { a.refresh(context.Background(), cfg.Instances[0]) }
+	refresh()
+	overview := assertPage("/", "Lab host", "9.0%", "20.0%", "0.0%", "Backups", "Server status", "CPU, RAM &amp; swap",
+		"Disk utilization", "System updates", "Recent status history", "Monit connection", ">Healthy<",
+		`href="/server?instance=lab&amp;area=certificates"`, `src="/theme.js"`, `class="icon-button" href="/" aria-label="Refresh page"`)
+	for _, detail := range []string{"54.1%", "Program output", "web%20%26%20mail", "<meter ", `href="/server?instance=lab&amp;area=services"`} {
+		if strings.Contains(overview, detail) {
+			t.Errorf("overview exposed detail %q", detail)
+		}
+	}
+	disk := assertPage("/server?instance=lab&area=disk", "Filesystem usage", `value="54.1"`, `value="65.5"`, "/mnt/Storage",
+		`action="/#host-lab"`, `aria-label="Back to server overview"`,
+		`href="/server?instance=lab&amp;area=disk" aria-label="Refresh page"`)
+	if strings.Contains(disk, `href="/server?instance=lab&amp;area=services"`) {
+		t.Fatal("category navigation includes Services with no checks")
+	}
+	header := strings.Index(disk, `<header class="host-header">`)
+	back := strings.Index(disk, `aria-label="Back to server overview"`)
+	name := strings.Index(disk, "<h2>Lab host</h2>")
+	if header < 0 || back <= header || name <= back || strings.Contains(overview, "Back to server overview") {
+		t.Fatal("back button must appear beside the server name on detail pages only")
+	}
+	assertPage("/server?instance=lab&area=certificates", "4 days", "web%20%26%20mail")
+	updates := assertPage("/server?instance=lab&area=updates", "1 pending · &lt;script&gt; — reboot suggested", "data-preview", "rating-healthy")
+	if strings.Contains(updates, "Exit code") || strings.Contains(updates, ">Program<") {
+		t.Fatal("detail includes unnecessary program metadata")
+	}
+	assertPage("/server?instance=lab&area=resources", `value="9"`)
+	assertPage("/server?instance=lab&area=services", "Monit returned no checks for this area.")
+	assertPage("/events", "No changes recorded")
+	assertPage("/history?instance=lab&check=system", "Ongoing", ">OK<", `href="/events?check=system&amp;instance=lab"`)
+
+	failedProgram := strings.Replace(response, "host-security-updates</name><status>0", "host-security-updates</name><status>8192", 1)
+	response = failedProgram
+	refresh()
+	refresh()
+	assertPage("/events?instance=lab&check=host-security-updates", ">Error<", "0x2000")
+	assertPage("/", ">Critical<", ">host-security-updates<")
+	updates = assertPage("/server?instance=lab&area=updates", "rating-critical", `class="check check-attention"`)
+	failed := strings.Index(updates, ">host-security-updates<")
+	healthy := strings.Index(updates, ">apt-updates<")
+	if failed < 0 || healthy < failed || strings.Contains(updates[failed:healthy], "data-preview") {
+		t.Fatal("check needing attention must come first with its full output visible")
+	}
+	rows, err := h.list("lab", "host-security-updates", true, true)
+	if err != nil || len(rows) != 2 || rows[0].After != "Error" || rows[1].After != "OK" || rows[1].Until == "" {
+		t.Fatalf("unexpected intervals %+v, %v", rows, err)
+	}
+
+	code = http.StatusServiceUnavailable
+	refresh()
+	assertPage("/", "Showing the last successful response", ">Unavailable<")
+	assertPage("/server?instance=lab&area=disk", "Filesystem usage", `value="54.1"`, `value="65.5"`, "/mnt/Storage",
+		`action="/#host-lab"`, `aria-label="Back to server overview"`,
+		`href="/server?instance=lab&amp;area=disk" aria-label="Refresh page"`)
+	assertPage("/history?instance=lab&check=", "Monit connection", ">Unavailable<")
+	h.close()
+	h, err = openHistory(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.history = h
+	code = http.StatusOK
+	response = strings.ReplaceAll(sample, "·", "\xb7")
+	refresh()
+	assertPage("/events?instance=lab&check=host-security-updates", ">Error<", ">OK<")
+	assertPage("/events?instance=lab&check=", ">Unavailable<", ">Reachable<")
+
+	response = `<monit>
+<service type="3"><name>stopped</name><status>0</status><monitor>0</monitor></service>
+<service type="3"><name>starting</name><status>0</status><monitor>2</monitor></service>
+<service type="3"><name>queued</name><status>0</status><monitor>5</monitor>
+<every><type>1</type><counter>2</counter><number>5</number></every></service>
+</monit>`
+	refresh()
+	overview = assertPage("/", `class="area-link" href="/server?instance=lab&amp;area=services"`,
+		"<strong>0</strong> with alerts", "2 pending · 1 unmonitored")
+	if strings.Contains(overview, `class="area-link rating-warning" href="/server?instance=lab&amp;area=services"`) {
+		t.Fatal("checks excluded from ratings gave Services a warning")
+	}
+	assertPage("/server?instance=lab&area=services",
+		`class="rated-link" href="/server?instance=lab&amp;area=services" aria-current="page">Services</a>`,
+		">Unmonitored<", ">Initializing<", ">Waiting<",
+		"Scheduled every 5 Monit cycles. Due in 3 Monit cycles.")
+
+	response = strings.Replace(response, "</monit>",
+		`<service type="3"><name>healthy</name><status>0</status><monitor>1</monitor></service></monit>`, 1)
+	refresh()
+	assertPage("/", `class="area-link rating-healthy" href="/server?instance=lab&amp;area=services"`,
+		"1 of 1 rated checks OK · 2 pending · 1 unmonitored")
+
+	response = `<monit><service type="3"><name>stopped</name><status>0</status><monitor>0</monitor></service></monit>`
+	refresh()
+	overview = assertPage("/", "<strong>1</strong> unmonitored", "<small>1 unmonitored</small>")
+	if strings.Contains(strings.ToLower(overview), "pending") {
+		t.Fatal("an unmonitored service was reported as pending")
+	}
+
+	response = "<monit><server><localhostname>lab</localhostname></server></monit>"
+	refresh()
+	assertPage("/events?instance=lab&check=system", ">Removed<")
+}
+
+func TestRejectsIncompleteXML(t *testing.T) {
+	for _, raw := range []string{
+		`<monit><service type="7"><name>updates</name><monitor>1</monitor></service></monit>`,
+		`<monit><server><localhostname>lab</localhostname></server></monit><other/>`,
+		`<monit/>`,
+	} {
+		if _, err := parseReport([]byte(raw)); err == nil {
+			t.Errorf("accepted invalid report %q", raw)
+		}
+	}
+}
+
+func TestWaitDetail(t *testing.T) {
+	for _, tc := range []struct {
+		every string
+		want  string
+	}{
+		{`<every><type>1</type><counter>4</counter><number>5</number></every>`, "Due on the next Monit cycle."},
+		{`<every><type>2</type><cron>0 3 * * *</cron></every>`, "Waiting for the cron schedule to match 0 3 * * *."},
+		{`<every><type>3</type><cron>* 3 * * *</cron></every>`, "Waiting for the cron exclusion window to end (* 3 * * *)."},
+		{"", "Monit did not report the wait schedule."},
+	} {
+		raw := `<monit><service><name>scheduled</name><status>0</status><monitor>5</monitor>` + tc.every + `</service></monit>`
+		r, err := parseReport([]byte(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := r.Checks[0].WaitDetail(); !strings.Contains(got, tc.want) {
+			t.Errorf("wait detail = %q, want %q", got, tc.want)
+		}
+	}
+}

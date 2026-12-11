@@ -1,0 +1,236 @@
+{{define "layout"}}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{if .Area}}{{.Area.Name}} · {{else if eq .Page "events"}}Events · {{else if eq .Page "history"}}Status history · {{end}}Monlook</title>
+  <script src="/theme.js"></script>
+  <link rel="stylesheet" href="/style.css">
+  {{if or (eq .Page "overview") (eq .Page "server")}}<script src="/refresh.js" defer></script>{{end}}
+</head>
+<body>
+  <header class="topbar">
+    <div class="shell topbar-inner">
+      <a class="wordmark" href="/"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>monlook</a>
+      <nav class="primary-nav" aria-label="Dashboard">
+        <a href="/" {{if or (eq .Page "overview") (eq .Page "server")}}aria-current="{{if .Host}}location{{else}}page{{end}}"{{end}}>Overview</a>
+        <a href="/events{{.HistoryQuery}}" {{if eq .Page "events"}}aria-current="page"{{end}}>Events</a>
+        <a href="/history{{.HistoryQuery}}" {{if eq .Page "history"}}aria-current="page"{{end}}>Status history</a>
+      </nav>
+      <div class="topbar-actions">
+        <a class="icon-button" href="{{.RefreshURL}}" aria-label="Refresh page" title="Refresh page"><span aria-hidden="true">↻</span></a>
+        <button class="icon-button" type="button" id="theme-toggle" aria-label="Switch to light mode" title="Switch to light mode" hidden>
+          <span class="theme-sun" aria-hidden="true">☀︎</span><span class="theme-moon" aria-hidden="true">☾</span>
+        </button>
+      </div>
+    </div>
+  </header>
+  <main class="shell">
+    {{if eq .Page "overview"}}{{template "overview" .}}{{else if eq .Page "server"}}{{template "server" .}}{{else}}{{template "history" .}}{{end}}
+  </main>
+</body>
+</html>
+{{end}}
+
+{{define "overview"}}
+  <h1 class="sr-only">Overview</h1>
+  {{if gt (len .Hosts) 1}}
+  <nav class="instances" aria-label="Monit instances">
+    {{range .Hosts}}<a href="#host-{{.ID}}">{{.Name}}</a>{{end}}
+  </nav>
+  {{end}}
+  {{range .Hosts}}
+  <article class="host" id="host-{{.ID}}" aria-label="{{.Name}}">
+    {{template "host-heading" .}}
+    {{if .Report}}
+    <div class="totals">
+      <span><strong>{{.OK}}</strong> OK</span>
+      <span><strong>{{.Alerts}}</strong> with alerts</span>
+      {{if .Pending}}<span><strong>{{.Pending}}</strong> pending</span>{{end}}
+      {{if .Unmonitored}}<span><strong>{{.Unmonitored}}</strong> unmonitored</span>{{end}}
+    </div>
+    {{end}}
+    {{$host := .}}
+    <nav class="area-summary" aria-label="{{.Name}} monitoring areas">
+      {{range .Groups}}{{if .HasChecks}}
+      <a class="area-link{{if .Rating}} rating-{{lower .Rating}}{{end}}" href="/server?instance={{$host.ID}}&amp;area={{.ID}}">
+        <span>{{.Name}}</span>{{if .Rating}}<span class="badge {{lower .Rating}}">{{.Rating}}</span>{{end}}
+        {{if not $host.Report}}
+          <small>No data yet</small>
+        {{else if eq .ID "resources"}}
+          <small>CPU {{percent $host.CPU}} · RAM {{percent $host.RAM}} · Swap {{percent $host.Swap}}</small>
+        {{else}}
+          <small>{{if or .OK .Alerts}}{{.OK}} of {{.RatedCount}} rated checks OK{{if .Alerts}} · {{.Alerts}} with alerts{{end}}{{end}}{{if .Pending}}{{if .RatedCount}} · {{end}}{{.Pending}} pending{{end}}{{if .Unmonitored}}{{if or .RatedCount .Pending}} · {{end}}{{.Unmonitored}} unmonitored{{end}}{{if not .Checks}}0 checks{{end}}</small>
+        {{end}}
+      </a>
+      {{end}}{{end}}
+    </nav>
+    <section class="recent-history">
+      <div class="section-heading"><h3>Recent status history</h3><a href="/history?instance={{.ID}}">View full history</a></div>
+      {{if .RecentError}}
+      <p class="area-empty">History is temporarily unavailable.</p>
+      {{else if .Recent}}
+      <ul class="recent-list">
+        {{range .Recent}}
+        <li>
+          <a href="/history?instance={{.Instance}}&amp;check={{.Check}}">{{if .Check}}{{.Check}}{{else}}Monit connection{{end}}</a>
+          <span class="badge {{lower .After}}">{{.After}}</span>
+          <small>{{.From}}</small>
+        </li>
+        {{end}}
+      </ul>
+      {{else}}
+      <p class="area-empty">No status history yet.</p>
+      {{end}}
+    </section>
+  </article>
+  {{end}}
+{{end}}
+
+{{define "host-heading"}}
+    <header class="host-header">
+      <div>
+        <div class="heading-line">
+          {{if .ShowBack}}
+          <form action="/#host-{{.ID}}" method="get">
+            <button class="icon-button" type="submit" aria-label="Back to server overview" title="Back to server overview"><span aria-hidden="true">←</span></button>
+          </form>
+          {{end}}
+          <h2>{{.Name}}</h2><span class="badge {{lower .State}}">{{.State}}</span>
+        </div>
+        {{with .Report}}<p>{{if .Host}}{{.Host}}{{end}}{{if .OS}} · {{.OS}}{{end}}{{if .Cores}} · {{.Cores}} CPU cores{{end}}{{if .Version}} · Monit {{.Version}}{{end}}</p>{{end}}
+      </div>
+      <div class="host-links">
+        {{if not .LastSuccess.IsZero}}<small>Updated {{stamp .LastSuccess.Unix}}</small>{{end}}
+      </div>
+    </header>
+    {{if .Error}}<div class="notice">{{.Error}}. {{if .Report}}Showing the last successful response.{{end}}</div>{{end}}
+    {{if .HistoryError}}<div class="notice">The latest poll could not be recorded in history.</div>{{end}}
+    {{if and (not .Report) (not .Error)}}<p class="empty">Waiting for the first Monit response.</p>{{end}}
+{{end}}
+
+{{define "server"}}
+  <h1 class="sr-only">{{.Area.Name}}</h1>
+  <article class="host" aria-label="{{.Host.Name}}">
+    {{template "host-heading" .Host}}
+    {{$page := .}}
+    <nav class="area-nav" aria-label="Monitoring areas">
+      {{range .Host.Groups}}{{if .HasChecks}}<a class="rated-link{{if .Rating}} rating-{{lower .Rating}}{{end}}" href="/server?instance={{$page.Host.ID}}&amp;area={{.ID}}" {{if eq .ID $page.Area.ID}}aria-current="page"{{end}}>{{.Name}}{{if .Rating}}<span class="rated-status">{{.Rating}}</span>{{end}}</a>{{end}}{{end}}
+    </nav>
+    <section class="category category-{{.Area.ID}}">
+      {{if eq .Area.ID "resources"}}
+      <div class="resource-grid">
+        {{template "resource" (resourceMetric "CPU" .Host.CPU)}}
+        {{template "resource" (resourceMetric "RAM" .Host.RAM)}}
+        {{template "resource" (resourceMetric "Swap" .Host.Swap)}}
+      </div>
+        {{else}}
+      {{if and .Host.Report (not .Area.Checks)}}<p class="area-empty">Monit returned no checks for this area.</p>{{end}}
+      {{if eq .Area.ID "disk"}}
+      {{with .Area.Filesystems}}
+      <section class="filesystem-card" aria-label="Filesystem usage">
+        <h2>Filesystem usage</h2>
+        <ul class="filesystem-list">
+          {{range .}}
+          <li class="filesystem-row rating-{{lower .Status}}">
+            <div class="filesystem-label"><strong>{{if .Mount}}{{.Mount}}{{else}}{{.Name}}{{end}}</strong>{{if .Mount}}<small>{{.Name}}</small>{{end}}</div>
+            {{if available .Percent}}
+            <meter min="0" max="100" value="{{.Percent}}" aria-label="{{.Name}} space used"></meter>
+            <span class="filesystem-percent">{{percent .Percent}}</span>
+            {{else}}
+            <small class="filesystem-missing">Usage unavailable</small>
+            {{end}}
+            <span class="badge {{lower .Status}}">{{.Status}}</span>
+          </li>
+          {{end}}
+        </ul>
+      </section>
+      {{end}}
+      {{end}}
+      <div class="checks">
+      {{$instance := .Host.ID}}
+      {{range .Area.Checks}}
+        <div class="check{{if lt .Priority 2}} check-attention{{end}}">
+          <div class="check-header">
+            <div class="check-label"><a href="/history?instance={{$instance}}&amp;check={{.Name}}">{{.Name}}</a></div>
+            {{with .State}}<span class="badge {{lower .Label}}" {{if .Code}}title="{{.Code}}"{{end}}>{{.Label}}</span>{{end}}
+          </div>
+          {{with .WaitDetail}}<p class="detail">{{.}}</p>{{end}}
+          {{if or .Inode .CPU .Memory}}
+          <dl class="metrics">
+            {{with .Inode}}<div><dt>Inodes used</dt><dd>{{percent .Percent}}</dd></div>{{end}}
+            {{with .CPU}}<div><dt>CPU</dt><dd>{{percent .Percent}}</dd></div>{{end}}
+            {{with .Memory}}<div><dt>RAM</dt><dd>{{percent .Percent}}</dd></div>{{end}}
+          </dl>
+          {{end}}
+          {{if .FSType}}<p class="detail">Filesystem {{.FSType}}</p>{{end}}
+          {{if .PID}}<p class="detail">PID {{.PID}}</p>{{end}}
+          {{if gt .Modified 0}}<p class="detail">Modified {{stamp .Modified}}</p>{{end}}
+          {{range .Ports}}
+          <p class="detail">{{.Address}} · {{.Protocol}}{{if .HasCertificateDays}} · Certificate valid for {{.Days}} days{{end}}{{if .HasResponseTime}} · {{milliseconds .Response}}{{end}}</p>
+          {{end}}
+          {{if .Output}}
+          <div class="check-output" {{if eq .Priority 3}}data-preview{{end}}>
+            <pre>{{.Output}}</pre>
+            {{if eq .Priority 3}}<button type="button" class="output-toggle" aria-expanded="false" hidden>Show full output</button>{{end}}
+          </div>
+          {{end}}
+        </div>
+      {{end}}
+      </div>
+      {{end}}
+    </section>
+  </article>
+{{end}}
+
+{{define "resource"}}
+  <div class="resource">
+    <div class="resource-label"><span>{{.Name}}</span><strong>{{percent .Value}}</strong></div>
+    {{if available .Value}}
+      <meter min="0" max="100" value="{{.Value}}" aria-label="{{.Name}} utilization"></meter>
+    {{else}}
+      <small>Unavailable from Monit</small>
+    {{end}}
+  </div>
+{{end}}
+
+{{define "history"}}
+  <h1 class="sr-only">{{if eq .Page "events"}}Events{{else}}Status history{{end}}</h1>
+  <form class="filters" method="get" action="/{{.Page}}">
+    <label>Instance
+      <select name="instance">
+        <option value="">All instances</option>
+        {{$selected := .Instance}}{{$known := false}}
+        {{range .Hosts}}<option value="{{.ID}}" {{if eq .ID $selected}}selected{{$known = true}}{{end}}>{{.Name}}</option>{{end}}
+        {{if and $selected (not $known)}}<option value="{{$selected}}" selected>{{$selected}}</option>{{end}}
+      </select>
+    </label>
+    {{if .FilterSubject}}<label>Check <input name="check" value="{{.Subject}}" placeholder="Monit connection"></label>{{end}}
+    <button class="button">Apply</button>
+    {{if or .Instance .FilterSubject}}<a href="/{{.Page}}">Clear filters</a>{{end}}
+  </form>
+  {{if .HistoryError}}<div class="notice">History is temporarily unavailable.</div>
+  {{else if .Rows}}
+  {{$events := eq .Page "events"}}
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Instance</th><th>Check</th><th>{{if $events}}Previous{{else}}From{{end}}</th><th>{{if $events}}Current{{else}}Until{{end}}</th><th>{{if $events}}Observed{{else}}Status{{end}}</th></tr></thead>
+      <tbody>
+      {{range .Rows}}
+      <tr>
+        <td>{{.Instance}}</td>
+        <td><a href="/history?instance={{.Instance}}&amp;check={{.Check}}">{{if .Check}}{{.Check}}{{else}}Monit connection{{end}}</a></td>
+        {{if $events}}
+        <td><span class="badge {{lower .Before}}">{{.Before}}</span>{{if .BeforeCode}}<small>{{.BeforeCode}}</small>{{end}}</td>
+        {{end}}
+        <td>{{if $events}}<span class="badge {{lower .After}}">{{.After}}</span>{{if .AfterCode}}<small>{{.AfterCode}}</small>{{end}}{{else}}{{.From}}{{end}}</td>
+        <td>{{if $events}}{{.From}}{{else}}{{if .Until}}{{.Until}}{{else}}Ongoing{{end}}{{end}}</td>
+        {{if not $events}}<td><span class="badge {{lower .After}}">{{.After}}</span>{{if .AfterCode}}<small>{{.AfterCode}}</small>{{end}}</td>{{end}}
+      </tr>
+      {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{else}}<p class="empty">{{if eq .Page "events"}}No changes recorded for this selection yet.{{else}}No status observations for this selection yet.{{end}}</p>{{end}}
+{{end}}

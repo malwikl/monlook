@@ -1,0 +1,9 @@
+# Use 0.0.0.0:8080 inside a container. Set the published address at the proxy.
+listen: "0.0.0.0:8080"
+database: "/data/monlook.db"
+instances:
+  - id: local
+    name: Local server
+    url: "http://172.18.0.1:2812"
+    # username: dashboard
+    # password_env: MONLOOK_MONIT_PASSWORD
