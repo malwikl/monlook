@@ -46,7 +46,7 @@ root-owned data directory. Use `CHOWN_MODE=none` to manage ownership yourself.
 ### Start or update Monlook
 
 Compose pulls `ghcr.io/malwikl/monlook:latest` by default. Set
-`MONLOOK_VERSION=0.2.0` in `.env` to pin that release. Images are available for
+`MONLOOK_VERSION=0.2.1` in `.env` to pin that release. Images are available for
 Linux AMD64 and ARM64.
 
 ```sh
