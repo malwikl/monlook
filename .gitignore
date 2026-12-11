@@ -2,3 +2,4 @@
 /monlook
 *.db
 *.db-*
+/.env

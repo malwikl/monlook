@@ -1,0 +1,29 @@
+services:
+  monlook:
+    image: ghcr.io/malwikl/monlook:${MONLOOK_VERSION:-latest}
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    stop_grace_period: 30s
+    ports:
+      - "${MONLOOK_BIND_ADDRESS:-127.0.0.1}:${MONLOOK_PORT:-8080}:8080"
+    volumes:
+      - type: bind
+        source: ./config.yaml
+        target: /etc/monlook/config.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+      - monlook-data:/data
+    environment:
+      MONLOOK_MONIT_PASSWORD: "${MONLOOK_MONIT_PASSWORD:-}"
+    networks:
+      - proxy
+
+volumes:
+  monlook-data:
+
+networks:
+  proxy:
+    external: true
+    name: ${MONLOOK_NETWORK:-home_internal}

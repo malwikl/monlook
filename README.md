@@ -4,43 +4,52 @@ Monlook is a read-only dashboard for one or more Monit instances. It polls
 `GET /_status?format=xml&level=full` on startup and every 60 seconds. Go renders
 the dashboard as HTML. The reverse proxy handles browser authentication.
 
-## Run with Docker
+## Run with Docker Compose
 
-Copy [config.example.yaml](config.example.yaml) to `config.yaml` and set each
-instance URL to the base address reachable from the container. The example uses
-a bridge address for a host-local Monit instance. Replace it with the address
-for your deployment.
-Use a stable instance ID to retain its history across name or address changes.
+Copy the example files and set each Monit URL in `config.yaml` to an address
+reachable from the container. Use a stable instance ID to retain its history
+across name or address changes.
 
 ```sh
 cp config.example.yaml config.yaml
-docker pull ghcr.io/malwikl/monlook:0.1.0
-docker run -d --name monlook --network home_internal \
-  --publish 127.0.0.1:8080:8080 \
-  --mount "type=bind,source=$PWD/config.yaml,target=/etc/monlook/config.yaml,readonly" \
-  --mount type=volume,source=monlook-data,target=/data \
-  ghcr.io/malwikl/monlook:0.1.0
+cp .env.example .env
 ```
 
-Open <http://127.0.0.1:8080/> locally. For this host's containerized reverse proxy on
-`home_internal`, use `monlook:8080` as the authenticated upstream. Serve Monlook at the root
-of its own hostname. The image runs as UID 65532 and needs read access to the
-mounted config and write access to its data directory.
+Set `MONLOOK_NETWORK` in `.env` to the Docker network shared with your reverse
+proxy. It defaults to `home_internal`. If you are setting up a new network,
+create it first with `docker network create home_internal` or use the name you
+set in `.env`.
 
-For Monit HTTP Basic authentication, set `username` and `password_env`. Pass
-the named variable to Docker with `--env VARIABLE_NAME`, or supply it through
-the equivalent environment configuration in your deployment.
+```sh
+docker compose pull
+docker compose up -d
+```
+
+Open <http://127.0.0.1:8080/> locally. Use `monlook:8080` as the authenticated
+upstream for a reverse proxy on the shared Docker network. Serve Monlook at the
+root of its own hostname. Compose mounts the config read-only and stores SQLite
+history in a named volume. The image runs as UID 65532 and needs read access to
+the mounted config and write access to its data directory.
+
+For Monit HTTP Basic authentication, set `username` and
+`password_env: MONLOOK_MONIT_PASSWORD` in `config.yaml`, then set
+`MONLOOK_MONIT_PASSWORD` in `.env`. To use another password variable, add it
+to the Compose service's `environment` mapping.
 
 The YAML configuration uses the keys shown in the example. `listen` defaults to
-`127.0.0.1:8080` and `database` defaults to `monlook.db`.
+`127.0.0.1:8080` and `database` defaults to `monlook.db`. Keep the example's
+`0.0.0.0:8080` and `/data/monlook.db` settings when running Compose.
 
-GitHub Actions builds and publishes the image for Linux AMD64 and ARM64 when a
-GitHub release is published. Release `v0.1.0` produces image tag `0.1.0`. The
-latest stable GitHub release also receives the `latest` image tag. Authenticate
-with GHCR before pulling if the package is private.
+The Compose file pulls `ghcr.io/malwikl/monlook:latest` by default. Set
+`MONLOOK_VERSION=0.1.0` in `.env` to pin a release. GitHub Actions publishes
+Linux AMD64 and ARM64 images when a GitHub release is published.
 
-To build from source, run `docker build -t monlook:local .` and use
-`monlook:local` in the run command above.
+To build and run from source, use:
+
+```sh
+docker build -t ghcr.io/malwikl/monlook:local .
+MONLOOK_VERSION=local docker compose up -d --pull never
+```
 
 ## Run locally
 
