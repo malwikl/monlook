@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"html/template"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -108,11 +109,12 @@ type view struct {
 }
 
 type app struct {
-	cfg     config
-	history *history
-	client  *http.Client
-	mu      sync.RWMutex
-	state   map[string]snapshot
+	cfg           config
+	history       *history
+	client        *http.Client
+	socketClients map[string]*http.Client
+	mu            sync.RWMutex
+	state         map[string]snapshot
 }
 
 func (a *app) collect(ctx context.Context) {
@@ -137,7 +139,11 @@ func (a *app) collect(ctx context.Context) {
 }
 
 func (a *app) refresh(ctx context.Context, e endpoint) {
-	r, pollErr := poll(ctx, a.client, e)
+	client := a.client
+	if socketClient := a.socketClients[e.ID]; socketClient != nil {
+		client = socketClient
+	}
+	r, pollErr := poll(ctx, client, e)
 	if ctx.Err() != nil {
 		return
 	}
@@ -355,6 +361,31 @@ func (a *app) routes() http.Handler {
 	return mux
 }
 
+func newPollClients(instances []endpoint) (*http.Client, map[string]*http.Client) {
+	shared := &http.Client{
+		Timeout: 12 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	sockets := make(map[string]*http.Client)
+	for _, e := range instances {
+		if e.UnixSocket == "" {
+			continue
+		}
+		dialer := &net.Dialer{}
+		client := *shared
+		client.Transport = &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return dialer.DialContext(ctx, "unix", e.UnixSocket)
+			},
+			IdleConnTimeout: 90 * time.Second,
+		}
+		sockets[e.ID] = &client
+	}
+	return shared, sockets
+}
+
 func run() error {
 	path := flag.String("config", "config.yaml", "path to YAML configuration")
 	flag.Parse()
@@ -373,12 +404,11 @@ func run() error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	a := &app{cfg: cfg, history: h, state: map[string]snapshot{}, client: &http.Client{
-		Timeout: 12 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}}
+	client, socketClients := newPollClients(cfg.Instances)
+	for _, socketClient := range socketClients {
+		defer socketClient.CloseIdleConnections()
+	}
+	a := &app{cfg: cfg, history: h, state: map[string]snapshot{}, client: client, socketClients: socketClients}
 	server := &http.Server{Addr: cfg.Listen, Handler: a.routes(), ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 15 * time.Second}
 	finished := make(chan struct{})
 	go func() {

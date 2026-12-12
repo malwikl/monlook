@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,6 +11,110 @@ import (
 	"strings"
 	"testing"
 )
+
+func TestUnixSocketAndTCP(t *testing.T) {
+	dir, err := os.MkdirTemp("", "monlook-socket-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "monit.sock")
+	t.Setenv("MONLOOK_TEST_PASSWORD", "socket test password")
+	socketHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, password, ok := r.BasicAuth()
+		if !ok || user != "reader" || password != "socket test password" ||
+			r.Method != http.MethodGet || r.Host != "localhost" ||
+			r.URL.RequestURI() != "/_status?format=xml&level=full" {
+			t.Errorf("unexpected Unix socket request: %s %s host %q, auth user %q", r.Method, r.URL, r.Host, user)
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		io.WriteString(w, sample)
+	})
+	tcp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, strings.Replace(sample, "<localhostname>lab", "<localhostname>tcp", 1))
+	}))
+	defer tcp.Close()
+	configPath := filepath.Join(dir, "config.yaml")
+	configText := "instances:\n  - id: socket\n    unix_socket: " + socket +
+		"\n    username: reader\n    password_env: MONLOOK_TEST_PASSWORD\n  - id: tcp\n    url: " + tcp.URL + "\n"
+	if err := os.WriteFile(configPath, []byte(configText), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := readConfig(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := openHistory(filepath.Join(dir, "history.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.close()
+	client, socketClients := newPollClients(cfg.Instances)
+	defer socketClients["socket"].CloseIdleConnections()
+	a := &app{cfg: cfg, history: h, client: client, socketClients: socketClients, state: map[string]snapshot{}}
+	refresh := func(socketAvailable bool) {
+		t.Helper()
+		for _, e := range cfg.Instances {
+			a.refresh(context.Background(), e)
+			s := a.state[e.ID]
+			if e.ID == "socket" && !socketAvailable {
+				if s.Error == "" {
+					t.Fatal("expected a poll error with no socket")
+				}
+				continue
+			}
+			wantHost := e.ID
+			if e.ID == "socket" {
+				wantHost = "lab"
+			}
+			if s.Error != "" || s.Report == nil || s.Report.Host != wantHost || len(s.Report.Checks) != 7 {
+				t.Fatalf("%s: unexpected snapshot %+v", e.ID, s)
+			}
+		}
+	}
+	startSocket := func() *http.Server {
+		t.Helper()
+		listener, err := net.Listen("unix", socket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		server := &http.Server{Handler: socketHandler}
+		go server.Serve(listener)
+		t.Cleanup(func() { server.Close() })
+		return server
+	}
+
+	refresh(false)
+	first := startSocket()
+	refresh(true)
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	refresh(false)
+	startSocket()
+	refresh(true)
+}
+
+func TestInvalidUnixSocketConfig(t *testing.T) {
+	for _, tc := range []struct {
+		name, fields, want string
+	}{
+		{"both", "    url: http://localhost\n    unix_socket: /run/monit.sock\n", "exactly one"},
+		{"neither", "", "exactly one"},
+		{"relative socket", "    unix_socket: run/monit.sock\n", "absolute"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			if err := os.WriteFile(path, []byte("instances:\n  - id: local\n"+tc.fields), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := readConfig(path); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("readConfig error = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
 
 const sample = `<?xml version="1.0" encoding="ISO-8859-1"?>
 <monit><server><localhostname>lab</localhostname><version>5.34.3</version></server>

@@ -15,19 +15,47 @@ cp config.example.yaml config.yaml
 cp .env.example .env
 ```
 
-In `config.yaml`, set each Monit URL to an address reachable from the
-container. Keep the example's `0.0.0.0:8080` listen address and
+In `config.yaml`, give each Monit instance exactly one of `url` (an HTTP(S)
+base URL reachable from the container) or `unix_socket` (an absolute socket
+path inside the container). You can mix the two connection types. Keep the
+example's `0.0.0.0:8080` listen address and
 `/data/monlook.db` database path. Use a stable instance ID to retain history
 across name or address changes.
 
 If Monit requires HTTP Basic authentication, set `username` and
 `password_env: MONLOOK_MONIT_PASSWORD` in `config.yaml`, then set
-`MONLOOK_MONIT_PASSWORD` in `.env`.
+`MONLOOK_MONIT_PASSWORD` in `.env`. Restrict access with `chmod 600 .env`.
 
 Set `MONLOOK_NETWORK` in `.env` to an existing Docker network. For a containerized
 reverse proxy, use the same network as the proxy. The default is
 `home_internal`. If you need to create that network, run
 `docker network create home_internal`.
+
+### Connect through a Unix socket
+
+Configure a dedicated read-only Monit user. Set the socket's Monit `GID` to
+the dedicated socket group and set `PERMISSION 0660`. Set Monlook's `PGID` to
+that group's numeric ID and give the group search access to the socket
+directory. The configured `PUID` also needs write access to Monlook's history.
+
+Add a read-only bind mount of the socket directory in `compose.override.yml`.
+Mounting the directory lets Monlook see the replacement socket after Monit
+recreates it.
+
+```yaml
+services:
+  monlook:
+    volumes:
+      - type: bind
+        source: /srv/monit/socket
+        target: /run/monit
+        read_only: true
+        bind:
+          create_host_path: false
+```
+
+For `/srv/monit/socket/monit.sock` on the host, set
+`unix_socket: /run/monit/monit.sock` on the instance.
 
 ### Choose where to store history
 
@@ -46,7 +74,7 @@ root-owned data directory. Use `CHOWN_MODE=none` to manage ownership yourself.
 ### Start or update Monlook
 
 Compose pulls `ghcr.io/malwikl/monlook:latest` by default. Set
-`MONLOOK_VERSION=0.2.1` in `.env` to pin that release. Images are available for
+`MONLOOK_VERSION=0.3.0` in `.env` to pin that release. Images are available for
 Linux AMD64 and ARM64.
 
 ```sh

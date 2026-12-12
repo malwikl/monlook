@@ -7,3 +7,8 @@ instances:
     url: "http://172.18.0.1:2812"
     # username: dashboard
     # password_env: MONLOOK_MONIT_PASSWORD
+  # - id: socket
+  #   name: Socket instance
+  #   unix_socket: /run/monit/monit.sock
+  #   username: dashboard
+  #   password_env: MONLOOK_MONIT_PASSWORD

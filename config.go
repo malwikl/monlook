@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 
 	"gopkg.in/yaml.v3"
@@ -13,6 +14,7 @@ import (
 type endpoint struct {
 	ID, Name, Username, Password string
 	URL                          *url.URL
+	UnixSocket                   string
 }
 
 type config struct {
@@ -24,6 +26,7 @@ type yamlInstance struct {
 	ID          string `yaml:"id"`
 	Name        string `yaml:"name"`
 	URL         string `yaml:"url"`
+	UnixSocket  string `yaml:"unix_socket"`
 	Username    string `yaml:"username"`
 	PasswordEnv string `yaml:"password_env"`
 }
@@ -64,7 +67,17 @@ func readConfig(path string) (config, error) {
 			return out, fmt.Errorf("invalid or duplicate instance id %q", id)
 		}
 		seen[id] = true
-		u, err := url.Parse(entry.URL)
+		if (entry.URL == "") == (entry.UnixSocket == "") {
+			return out, fmt.Errorf("instance %q requires exactly one of url or unix_socket", id)
+		}
+		baseURL := entry.URL
+		if entry.UnixSocket != "" {
+			if !filepath.IsAbs(entry.UnixSocket) {
+				return out, fmt.Errorf("instance %q requires an absolute unix_socket path", id)
+			}
+			baseURL = "http://localhost"
+		}
+		u, err := url.Parse(baseURL)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
 			u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 			return out, fmt.Errorf("instance %q requires an HTTP(S) base URL", id)
@@ -72,7 +85,7 @@ func readConfig(path string) (config, error) {
 		u = u.JoinPath("_status")
 		u.RawQuery = "format=xml&level=full"
 
-		e := endpoint{ID: id, Name: entry.Name, URL: u, Username: entry.Username}
+		e := endpoint{ID: id, Name: entry.Name, URL: u, UnixSocket: entry.UnixSocket, Username: entry.Username}
 		if e.Name == "" {
 			e.Name = id
 		}
