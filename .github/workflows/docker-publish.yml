@@ -78,6 +78,7 @@ jobs:
           pull: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: MONLOOK_VERSION=${{ github.event.release.tag_name }}
           sbom: true
           provenance: mode=max
           cache-from: type=gha

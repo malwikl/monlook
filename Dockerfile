@@ -6,7 +6,8 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY *.go ./
 COPY web ./web
-RUN CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o /monlook .
+ARG MONLOOK_VERSION=dev
+RUN CGO_ENABLED=1 go build -trimpath -ldflags="-s -w -X main.version=${MONLOOK_VERSION}" -o /monlook .
 
 FROM ghcr.io/linuxserver/baseimage-alpine:3.24@sha256:9422d2bfe642ec27ee974bf58add50e4b3b9b5d15eeb41af0844e3cbc3e8f3e3
 RUN apk upgrade --no-cache \

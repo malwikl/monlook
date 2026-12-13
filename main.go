@@ -24,6 +24,8 @@ import (
 
 const pollInterval = time.Minute
 
+var version = "dev"
+
 //go:embed web/*
 var assets embed.FS
 
@@ -103,6 +105,7 @@ type view struct {
 	Rows                        []change
 	Page, Instance, Subject     string
 	RefreshURL, HistoryQuery    string
+	Version                     string
 	FilterSubject, HistoryError bool
 }
 
@@ -250,7 +253,7 @@ func (a *app) page(w http.ResponseWriter, r *http.Request) {
 	if page == "" {
 		page = "overview"
 	}
-	v := view{Hosts: a.hosts(), Page: page, RefreshURL: r.URL.RequestURI()}
+	v := view{Hosts: a.hosts(), Page: page, RefreshURL: r.URL.RequestURI(), Version: version}
 	status := http.StatusOK
 	query := r.URL.Query()
 	switch page {
