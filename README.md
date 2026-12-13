@@ -74,7 +74,7 @@ root-owned data directory. Use `CHOWN_MODE=none` to manage ownership yourself.
 ### Start or update Monlook
 
 Compose pulls `ghcr.io/malwikl/monlook:latest` by default. Set
-`MONLOOK_VERSION=0.3.0` in `.env` to pin that release. Images are available for
+`MONLOOK_VERSION=0.3.1` in `.env` to pin that release. Images are available for
 Linux AMD64 and ARM64.
 
 ```sh
@@ -112,11 +112,9 @@ go test -buildvcs=false ./...
   metrics, and program output. The theme
   switch follows the browser preference by default and stores your choice in
   the browser.
-- **Category ratings** use Monit's check states. An error is Critical and a
-  change is Warning. Unmonitored, waiting, and initializing checks are excluded
-  from ratings and alert counts. A category with only excluded checks has no
-  rating. Healthy means
-  all rated checks report OK. Resource ratings also require CPU, RAM,
+- **Category ratings** use the last check result reported in Monit's status
+  field. An error is Critical, a change is Warning, and a category is Healthy
+  when all its checks report OK. Resource ratings also require CPU, RAM,
   and swap readings. During an outage, ratings show Unavailable and the detail
   view retains the last successful report. Program output is displayed as
   plain text.
@@ -129,6 +127,11 @@ go test -buildvcs=false ./...
   and reflect when Monlook observed a state. Check states carry forward during
   polling gaps. The Monit connection has its own history for observed outages.
   Events that happen and clear between polls may be missed.
+- **History retention** is optional. Set `history_max_entries: 10000` in
+  `config.yaml` to keep the newest 10,000 observations across all instances.
+  Monlook also keeps each check's and connection's latest state if it falls
+  outside that window. The default of 0 keeps all history. Pruning runs on
+  each poll and SQLite reuses freed space as history grows.
 
 The project is split into XML intake and categorization in `monit.go`, SQLite
 history in `history.go`, polling and routing in `main.go`, and the embedded

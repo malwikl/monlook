@@ -54,11 +54,11 @@ type snapshot struct {
 }
 
 type group struct {
-	ID, Name                         string
-	Checks                           []check
-	Rating                           string
-	HasChecks                        bool
-	OK, Alerts, Pending, Unmonitored int
+	ID, Name   string
+	Checks     []check
+	Rating     string
+	HasChecks  bool
+	OK, Alerts int
 }
 
 func (g group) RatedCount() int { return g.OK + g.Alerts }
@@ -94,8 +94,6 @@ type hostView struct {
 	State          string
 	OK             int
 	Alerts         int
-	Pending        int
-	Unmonitored    int
 }
 
 type view struct {
@@ -214,10 +212,6 @@ func (a *app) hosts() []hostView {
 				switch c.State().Label {
 				case "OK":
 					area.OK++
-				case "Unmonitored":
-					area.Unmonitored++
-				case "Waiting", "Initializing":
-					area.Pending++
 				case "Error":
 					critical = true
 					area.Alerts++
@@ -232,8 +226,6 @@ func (a *app) hosts() []hostView {
 				area.Rating = "Pending"
 			case !area.HasChecks:
 				area.Rating = "No checks"
-			case area.RatedCount() == 0:
-				area.Rating = ""
 			case critical:
 				area.Rating = "Critical"
 			case area.Alerts > 0:
@@ -246,8 +238,6 @@ func (a *app) hosts() []hostView {
 			if area.ID != "resources" {
 				host.OK += area.OK
 				host.Alerts += area.Alerts
-				host.Pending += area.Pending
-				host.Unmonitored += area.Unmonitored
 			}
 		}
 		result = append(result, host)
@@ -396,7 +386,7 @@ func run() error {
 	if err := os.MkdirAll(filepath.Dir(cfg.Database), 0750); err != nil {
 		return err
 	}
-	h, err := openHistory(cfg.Database)
+	h, err := openHistory(cfg.Database, cfg.HistoryMaxEntries)
 	if err != nil {
 		return err
 	}

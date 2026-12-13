@@ -29,19 +29,17 @@ type report struct {
 }
 
 type check struct {
-	TypeAttr *int     `xml:"type,attr"`
-	Type     int      `xml:"type"`
-	NameAttr string   `xml:"name,attr"`
-	Name     string   `xml:"name"`
-	Status   *int64   `xml:"status"`
-	Hint     int64    `xml:"status_hint"`
-	Monitor  *int     `xml:"monitor"`
-	Every    schedule `xml:"every"`
-	At       int64    `xml:"collected_sec"`
-	Uptime   *int64   `xml:"uptime"`
-	PID      *int     `xml:"pid"`
-	Modified int64    `xml:"timestamps>modify"`
-	FSType   string   `xml:"fstype"`
+	TypeAttr *int   `xml:"type,attr"`
+	Type     int    `xml:"type"`
+	NameAttr string `xml:"name,attr"`
+	Name     string `xml:"name"`
+	Status   *int64 `xml:"status"`
+	Hint     int64  `xml:"status_hint"`
+	At       int64  `xml:"collected_sec"`
+	Uptime   *int64 `xml:"uptime"`
+	PID      *int   `xml:"pid"`
+	Modified int64  `xml:"timestamps>modify"`
+	FSType   string `xml:"fstype"`
 	System   *struct {
 		CPU struct {
 			Parts []cpuPart `xml:",any"`
@@ -56,13 +54,6 @@ type check struct {
 	CPU     *usage   `xml:"cpu"`
 	Ports   []port   `xml:"port"`
 	Program *program `xml:"program"`
-}
-
-type schedule struct {
-	Type    int    `xml:"type"`
-	Counter *int   `xml:"counter"`
-	Number  int    `xml:"number"`
-	Cron    string `xml:"cron"`
 }
 
 type cpuPart struct {
@@ -173,7 +164,7 @@ func parseReport(data []byte) (*report, error) {
 		if c.Name == "" {
 			c.Name = c.NameAttr
 		}
-		if strings.TrimSpace(c.Name) == "" || seen[c.Name] || c.Status == nil || c.Monitor == nil {
+		if strings.TrimSpace(c.Name) == "" || seen[c.Name] || c.Status == nil {
 			return nil, errors.New("Monit response contains an invalid or duplicate check")
 		}
 		seen[c.Name] = true
@@ -189,12 +180,6 @@ type state struct {
 
 func (c check) State() state {
 	switch {
-	case *c.Monitor == 0:
-		return state{"Unmonitored", ""}
-	case *c.Monitor&4 != 0:
-		return state{"Waiting", ""}
-	case *c.Monitor&2 != 0:
-		return state{"Initializing", ""}
 	case *c.Status != 0:
 		label := "Error"
 		if *c.Status&^c.Hint == 0 {
@@ -204,37 +189,6 @@ func (c check) State() state {
 	default:
 		return state{"OK", ""}
 	}
-}
-
-func (c check) WaitDetail() string {
-	if c.State().Label != "Waiting" {
-		return ""
-	}
-
-	// Monit's Every_Type enum identifies cycle, cron, and exclusion schedules.
-	switch c.Every.Type {
-	case 1:
-		if c.Every.Number > 0 {
-			detail := fmt.Sprintf("Scheduled every %d Monit cycles.", c.Every.Number)
-			if counter := c.Every.Counter; counter != nil && *counter >= 0 && *counter < c.Every.Number {
-				remaining := c.Every.Number - *counter
-				if remaining == 1 {
-					return detail + " Due on the next Monit cycle."
-				}
-				return fmt.Sprintf("%s Due in %d Monit cycles.", detail, remaining)
-			}
-			return detail
-		}
-	case 2:
-		if cron := strings.TrimSpace(c.Every.Cron); cron != "" {
-			return "Waiting for the cron schedule to match " + cron + "."
-		}
-	case 3:
-		if cron := strings.TrimSpace(c.Every.Cron); cron != "" {
-			return "Waiting for the cron exclusion window to end (" + cron + ")."
-		}
-	}
-	return "Monit did not report the wait schedule."
 }
 
 func (c check) Category() string {
@@ -266,10 +220,8 @@ func (c check) Priority() int {
 		return 0
 	case "Changed":
 		return 1
-	case "OK":
-		return 3
 	default:
-		return 2
+		return 3
 	}
 }
 

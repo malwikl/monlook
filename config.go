@@ -18,8 +18,9 @@ type endpoint struct {
 }
 
 type config struct {
-	Listen, Database string
-	Instances        []endpoint
+	Listen, Database  string
+	HistoryMaxEntries int
+	Instances         []endpoint
 }
 
 type yamlInstance struct {
@@ -43,9 +44,10 @@ func readConfig(path string) (config, error) {
 	defer file.Close()
 
 	input := struct {
-		Listen    string         `yaml:"listen"`
-		Database  string         `yaml:"database"`
-		Instances []yamlInstance `yaml:"instances"`
+		Listen            string         `yaml:"listen"`
+		Database          string         `yaml:"database"`
+		HistoryMaxEntries int            `yaml:"history_max_entries"`
+		Instances         []yamlInstance `yaml:"instances"`
 	}{Listen: out.Listen, Database: out.Database}
 	decoder := yaml.NewDecoder(file)
 	decoder.KnownFields(true)
@@ -57,6 +59,10 @@ func readConfig(path string) (config, error) {
 		return out, fmt.Errorf("%s must contain a single YAML document", path)
 	}
 	out.Listen, out.Database = input.Listen, input.Database
+	if input.HistoryMaxEntries < 0 {
+		return out, fmt.Errorf("%s requires history_max_entries to be zero or positive", path)
+	}
+	out.HistoryMaxEntries = input.HistoryMaxEntries
 	if out.Listen == "" || out.Database == "" || len(input.Instances) == 0 {
 		return out, fmt.Errorf("%s requires a listen address, database path and at least one Monit instance", path)
 	}

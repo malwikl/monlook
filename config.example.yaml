@@ -1,6 +1,8 @@
 # Use 0.0.0.0:8080 inside a container. Set the published address at the proxy.
 listen: "0.0.0.0:8080"
 database: "/data/monlook.db"
+# Set a positive limit to prune older status history. Zero keeps all history.
+# history_max_entries: 10000
 instances:
   - id: local
     name: Local server

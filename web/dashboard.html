@@ -50,8 +50,6 @@
     <div class="totals">
       <span><strong>{{.OK}}</strong> OK</span>
       <span><strong>{{.Alerts}}</strong> with alerts</span>
-      {{if .Pending}}<span><strong>{{.Pending}}</strong> pending</span>{{end}}
-      {{if .Unmonitored}}<span><strong>{{.Unmonitored}}</strong> unmonitored</span>{{end}}
     </div>
     {{end}}
     {{$host := .}}
@@ -64,7 +62,7 @@
         {{else if eq .ID "resources"}}
           <small>CPU {{percent $host.CPU}} · RAM {{percent $host.RAM}} · Swap {{percent $host.Swap}}</small>
         {{else}}
-          <small>{{if or .OK .Alerts}}{{.OK}} of {{.RatedCount}} rated checks OK{{if .Alerts}} · {{.Alerts}} with alerts{{end}}{{end}}{{if .Pending}}{{if .RatedCount}} · {{end}}{{.Pending}} pending{{end}}{{if .Unmonitored}}{{if or .RatedCount .Pending}} · {{end}}{{.Unmonitored}} unmonitored{{end}}{{if not .Checks}}0 checks{{end}}</small>
+          <small>{{if or .OK .Alerts}}{{.OK}} of {{.RatedCount}} rated checks OK{{if .Alerts}} · {{.Alerts}} with alerts{{end}}{{end}}{{if not .Checks}}0 checks{{end}}</small>
         {{end}}
       </a>
       {{end}}{{end}}
@@ -159,7 +157,6 @@
             <div class="check-label"><a href="/history?instance={{$instance}}&amp;check={{.Name}}">{{.Name}}</a></div>
             {{with .State}}<span class="badge {{lower .Label}}" {{if .Code}}title="{{.Code}}"{{end}}>{{.Label}}</span>{{end}}
           </div>
-          {{with .WaitDetail}}<p class="detail">{{.}}</p>{{end}}
           {{if or .Inode .CPU .Memory}}
           <dl class="metrics">
             {{with .Inode}}<div><dt>Inodes used</dt><dd>{{percent .Percent}}</dd></div>{{end}}

@@ -10,14 +10,15 @@ import (
 )
 
 type history struct {
-	db *sql.DB
+	db         *sql.DB
+	maxEntries int
 }
 
 type change struct {
 	Instance, Check, Before, BeforeCode, After, AfterCode, From, Until string
 }
 
-func openHistory(path string) (*history, error) {
+func openHistory(path string, maxEntries int) (*history, error) {
 	path, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
@@ -43,7 +44,7 @@ func openHistory(path string) (*history, error) {
 		db.Close()
 		return nil, err
 	}
-	return &history{db}, nil
+	return &history{db: db, maxEntries: maxEntries}, nil
 }
 
 func (h *history) close() { h.db.Close() }
@@ -81,6 +82,15 @@ func (h *history) record(instance string, at time.Time, r *report, pollError err
 		if _, err := tx.Exec(`INSERT INTO changes(instance, subject, observed_ms, before_label, before_code, label, code)
 			VALUES (?, ?, ?, ?, ?, ?, ?)`, instance, name, at.UnixMilli(),
 			before.Label, before.Code, next.Label, next.Code); err != nil {
+			return err
+		}
+	}
+	if h.maxEntries > 0 {
+		// Keep the newest observations and the latest state of every subject,
+		// so pruning cannot cause a false transition on the next poll.
+		if _, err := tx.Exec(`DELETE FROM changes
+			WHERE id < (SELECT id FROM changes ORDER BY id DESC LIMIT 1 OFFSET ?)
+			AND id NOT IN (SELECT MAX(id) FROM changes GROUP BY instance, subject)`, h.maxEntries-1); err != nil {
 			return err
 		}
 	}

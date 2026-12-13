@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestUnixSocketAndTCP(t *testing.T) {
@@ -45,7 +46,7 @@ func TestUnixSocketAndTCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, err := openHistory(filepath.Join(dir, "history.db"))
+	h, err := openHistory(filepath.Join(dir, "history.db"), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +161,7 @@ instances:
 		t.Fatal(err)
 	}
 	db := filepath.Join(dir, "history.db")
-	h, err := openHistory(db)
+	h, err := openHistory(db, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +250,7 @@ instances:
 		`href="/server?instance=lab&amp;area=disk" aria-label="Refresh page"`)
 	assertPage("/history?instance=lab&check=", "Monit connection", ">Unavailable<")
 	h.close()
-	h, err = openHistory(db)
+	h, err = openHistory(db, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,32 +263,24 @@ instances:
 
 	response = `<monit>
 <service type="3"><name>stopped</name><status>0</status><monitor>0</monitor></service>
-<service type="3"><name>starting</name><status>0</status><monitor>2</monitor></service>
-<service type="3"><name>queued</name><status>0</status><monitor>5</monitor>
-<every><type>1</type><counter>2</counter><number>5</number></every></service>
+<service type="3"><name>starting</name><status>16</status><status_hint>16</status_hint><monitor>2</monitor></service>
+<service type="3"><name>queued</name><status>8192</status><monitor>5</monitor></service>
+<service type="3"><name>healthy</name><status>0</status></service>
 </monit>`
 	refresh()
-	overview = assertPage("/", `class="area-link" href="/server?instance=lab&amp;area=services"`,
-		"<strong>0</strong> with alerts", "2 pending · 1 unmonitored")
-	if strings.Contains(overview, `class="area-link rating-warning" href="/server?instance=lab&amp;area=services"`) {
-		t.Fatal("checks excluded from ratings gave Services a warning")
+	assertPage("/", `class="area-link rating-critical" href="/server?instance=lab&amp;area=services"`,
+		"2 of 4 rated checks OK · 2 with alerts")
+	detail := assertPage("/server?instance=lab&area=services", ">OK<", ">Changed<", ">Error<", "0x2000")
+	for _, label := range []string{"Unmonitored", "Initializing", "Waiting"} {
+		if strings.Contains(detail, ">"+label+"<") {
+			t.Errorf("dashboard shows Monit monitoring state %q", label)
+		}
 	}
-	assertPage("/server?instance=lab&area=services",
-		`class="rated-link" href="/server?instance=lab&amp;area=services" aria-current="page">Services</a>`,
-		">Unmonitored<", ">Initializing<", ">Waiting<",
-		"Scheduled every 5 Monit cycles. Due in 3 Monit cycles.")
-
-	response = strings.Replace(response, "</monit>",
-		`<service type="3"><name>healthy</name><status>0</status><monitor>1</monitor></service></monit>`, 1)
+	response = strings.Replace(response, "<monitor>5</monitor>", "<monitor>1</monitor>", 1)
 	refresh()
-	assertPage("/", `class="area-link rating-healthy" href="/server?instance=lab&amp;area=services"`,
-		"1 of 1 rated checks OK · 2 pending · 1 unmonitored")
-
-	response = `<monit><service type="3"><name>stopped</name><status>0</status><monitor>0</monitor></service></monit>`
-	refresh()
-	overview = assertPage("/", "<strong>1</strong> unmonitored", "<small>1 unmonitored</small>")
-	if strings.Contains(strings.ToLower(overview), "pending") {
-		t.Fatal("an unmonitored service was reported as pending")
+	rows, err = h.list("lab", "queued", true, true)
+	if err != nil || len(rows) != 1 || rows[0].After != "Error" {
+		t.Fatalf("monitoring state changed status history: %+v, %v", rows, err)
 	}
 
 	response = "<monit><server><localhostname>lab</localhostname></server></monit>"
@@ -307,23 +300,33 @@ func TestRejectsIncompleteXML(t *testing.T) {
 	}
 }
 
-func TestWaitDetail(t *testing.T) {
-	for _, tc := range []struct {
-		every string
-		want  string
-	}{
-		{`<every><type>1</type><counter>4</counter><number>5</number></every>`, "Due on the next Monit cycle."},
-		{`<every><type>2</type><cron>0 3 * * *</cron></every>`, "Waiting for the cron schedule to match 0 3 * * *."},
-		{`<every><type>3</type><cron>* 3 * * *</cron></every>`, "Waiting for the cron exclusion window to end (* 3 * * *)."},
-		{"", "Monit did not report the wait schedule."},
-	} {
-		raw := `<monit><service><name>scheduled</name><status>0</status><monitor>5</monitor>` + tc.every + `</service></monit>`
-		r, err := parseReport([]byte(raw))
-		if err != nil {
+func TestHistoryRetention(t *testing.T) {
+	h, err := openHistory(filepath.Join(t.TempDir(), "history.db"), 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.close()
+
+	record := func(at int64, status int64) {
+		t.Helper()
+		ok := int64(0)
+		r := &report{Checks: []check{{Name: "stable", Status: &ok}, {Name: "changing", Status: &status}}}
+		if err := h.record("lab", time.Unix(at, 0), r, nil); err != nil {
 			t.Fatal(err)
 		}
-		if got := r.Checks[0].WaitDetail(); !strings.Contains(got, tc.want) {
-			t.Errorf("wait detail = %q, want %q", got, tc.want)
-		}
+	}
+	record(1, 0)
+	record(2, 1)
+	record(3, 0)
+	record(4, 1)
+	record(5, 1)
+
+	rows, err := h.list("lab", "changing", true, true)
+	if err != nil || len(rows) != 2 || rows[0].After != "Error" || rows[1].After != "OK" || rows[1].Until != rows[0].From {
+		t.Fatalf("unexpected retained intervals %+v, %v", rows, err)
+	}
+	rows, err = h.list("lab", "stable", true, true)
+	if err != nil || len(rows) != 1 || rows[0].After != "OK" || rows[0].Before != "" {
+		t.Fatalf("unexpected stable check history %+v, %v", rows, err)
 	}
 }
