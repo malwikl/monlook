@@ -334,10 +334,11 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("GET /history", a.page)
 	mux.HandleFunc("GET /server", a.page)
 	for name, contentType := range map[string]string{
-		"style.css":            "text/css",
-		"refresh.js":           "text/javascript",
-		"theme.js":             "text/javascript",
-		"manifest.webmanifest": "application/manifest+json",
+		"style.css":            "text/css; charset=utf-8",
+		"refresh.js":           "text/javascript; charset=utf-8",
+		"theme.js":             "text/javascript; charset=utf-8",
+		"manifest.webmanifest": "application/manifest+json; charset=utf-8",
+		"favicon.ico":          "image/vnd.microsoft.icon",
 		"icon-192.png":         "image/png",
 		"icon-512.png":         "image/png",
 	} {
@@ -346,7 +347,7 @@ func (a *app) routes() http.Handler {
 			panic(err)
 		}
 		mux.HandleFunc("GET /"+name, func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set("Content-Type", contentType+"; charset=utf-8")
+			w.Header().Set("Content-Type", contentType)
 			w.Header().Set("X-Content-Type-Options", "nosniff")
 			w.Write(data)
 		})
