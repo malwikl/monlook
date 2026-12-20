@@ -1,0 +1,66 @@
+name: Distroless candidate
+on:
+  pull_request:
+    paths:
+      - Dockerfile.distroless
+      - compose.distroless.yml
+      - '**.go'
+      - go.mod
+      - go.sum
+      - web/**
+      - .github/workflows/distroless-candidate.yml
+permissions:
+  contents: read
+jobs:
+  go:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: go test ./...
+      - run: go install golang.org/x/vuln/cmd/govulncheck@v1.10.0 && govulncheck -scan module
+  image:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build candidate
+        run: docker build --pull -f Dockerfile.distroless -t monlook:distroless-candidate .
+      - name: Test direct non-root startup and persistent volume
+        run: |
+          cp config.example.yaml config.yaml
+          chmod 0644 config.yaml
+          export MONLOOK_NETWORK=monlook-test MONLOOK_PORT=18080
+          docker network create "$MONLOOK_NETWORK"
+          trap 'docker compose -f compose.distroless.yml down -v; docker network rm "$MONLOOK_NETWORK"' EXIT
+          docker compose -f compose.distroless.yml up -d --no-build
+          curl --retry 20 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:18080/ >/dev/null
+          docker compose -f compose.distroless.yml restart
+          curl --retry 20 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:18080/ >/dev/null
+      - uses: anchore/scan-action/download-grype@11983a512817154c80a9db660c1a184be7513ed6
+        id: grype
+        with:
+          grype-version: v0.122.1
+      - name: Scan the exact local image
+        env:
+          GRYPE: ${{ steps.grype.outputs.cmd }}
+        run: '"$GRYPE" docker:monlook:distroless-candidate -o json > grype.json'
+      - name: Reject critical or fixable high findings
+        run: |
+          jq -e '(.matches | type) == "array" and all(.matches[];
+            .vulnerability.severity != "Critical" and
+            (.vulnerability.severity != "High" or .vulnerability.fix.state != "fixed"))' grype.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: monlook-grype-${{ matrix.runner }}
+          path: grype.json

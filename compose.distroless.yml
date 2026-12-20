@@ -1,0 +1,32 @@
+services:
+  monlook:
+    image: monlook:distroless-candidate
+    build:
+      context: .
+      dockerfile: Dockerfile.distroless
+    user: "${PUID:-1000}:${PGID:-1000}"
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    stop_grace_period: 30s
+    ports:
+      - "${MONLOOK_BIND_ADDRESS:-127.0.0.1}:${MONLOOK_PORT:-8080}:8080"
+    volumes:
+      - type: bind
+        source: ./config.yaml
+        target: /etc/monlook/config.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+      - "${MONLOOK_DATA_DIR:-monlook-data}:/data"
+    environment:
+      TZ: "${TZ:-UTC}"
+      MONLOOK_MONIT_PASSWORD: "${MONLOOK_MONIT_PASSWORD:-}"
+    networks:
+      - proxy
+volumes:
+  monlook-data:
+networks:
+  proxy:
+    external: true
+    name: ${MONLOOK_NETWORK:-home_internal}
