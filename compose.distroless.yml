@@ -20,6 +20,7 @@ services:
           create_host_path: false
       - "${MONLOOK_DATA_DIR:-monlook-data}:/data"
     environment:
+      UMASK: "${UMASK:-027}"
       TZ: "${TZ:-UTC}"
       MONLOOK_MONIT_PASSWORD: "${MONLOOK_MONIT_PASSWORD:-}"
     networks:

@@ -21,7 +21,7 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
-      - run: go test ./...
+      - run: go test -tags distroless ./...
       - run: go install golang.org/x/vuln/cmd/govulncheck@v1.10.0 && govulncheck -scan module
   image:
     strategy:
@@ -37,15 +37,23 @@ jobs:
         run: docker build --pull -f Dockerfile.distroless -t monlook:distroless-candidate .
       - name: Test direct non-root startup and persistent volume
         run: |
-          cp config.example.yaml config.yaml
+          sed 's@http://172.18.0.1:2812@http://127.0.0.1:2812@' config.example.yaml > config.yaml
           chmod 0644 config.yaml
           export MONLOOK_NETWORK=monlook-test MONLOOK_PORT=18080
           docker network create "$MONLOOK_NETWORK"
           trap 'docker compose -f compose.distroless.yml down -v; docker network rm "$MONLOOK_NETWORK"' EXIT
           docker compose -f compose.distroless.yml up -d --no-build
-          curl --retry 20 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:18080/ >/dev/null
-          docker compose -f compose.distroless.yml restart
-          curl --retry 20 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:18080/ >/dev/null
+          curl --retry 20 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:18080/history >/dev/null
+          container=$(docker compose -f compose.distroless.yml ps -q monlook)
+          docker cp "$container:/data/monlook.db" before.db
+          test -s before.db
+          docker compose -f compose.distroless.yml rm --stop --force monlook
+          docker compose -f compose.distroless.yml up -d --no-build
+          curl --retry 20 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:18080/history >/dev/null
+          container=$(docker compose -f compose.distroless.yml ps -q monlook)
+          docker cp "$container:/data/monlook.db" after.db
+          test -s after.db
+          python3 -c 'import sqlite3; paths=("before.db", "after.db"); assert all(sqlite3.connect(p).execute("pragma integrity_check").fetchone()==("ok",) for p in paths)'
       - uses: anchore/scan-action/download-grype@11983a512817154c80a9db660c1a184be7513ed6
         id: grype
         with:

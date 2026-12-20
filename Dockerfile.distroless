@@ -6,7 +6,7 @@ RUN go mod download
 COPY *.go ./
 COPY web ./web
 ARG MONLOOK_VERSION=dev
-RUN CGO_ENABLED=1 go build -mod=readonly -trimpath -ldflags="-s -w -X main.version=${MONLOOK_VERSION}" -o /out/monlook . \
+RUN CGO_ENABLED=1 go build -tags distroless -mod=readonly -trimpath -ldflags="-s -w -X main.version=${MONLOOK_VERSION}" -o /out/monlook . \
     && install -d -m 0750 /layout/data \
     && touch /layout/data/.keep
 
@@ -14,6 +14,6 @@ FROM gcr.io/distroless/base-debian13:nonroot@sha256:90ec1ffea069bc956aefca8e868e
 COPY --from=build --chown=1000:1000 /layout/ /
 COPY --from=build --chown=0:0 --chmod=0555 /out/monlook /usr/local/bin/monlook
 USER 1000:1000
-ENV HOME=/data TZ=UTC
+ENV HOME=/data TZ=UTC UMASK=027
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/monlook", "-config", "/etc/monlook/config.yaml"]
