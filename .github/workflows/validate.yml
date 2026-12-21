@@ -50,3 +50,49 @@ jobs:
         with:
           name: monlook-grype-${{ matrix.runner }}
           path: grype.json
+  release-archive:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          outputs: type=oci,dest=${{ runner.temp }}/monlook.oci.tar
+          push: false
+          pull: true
+          no-cache: true
+          tags: monlook:security-candidate
+          sbom: true
+          provenance: mode=max
+      - uses: anchore/scan-action/download-grype@11983a512817154c80a9db660c1a184be7513ed6
+        id: grype
+        with:
+          grype-version: v0.122.1
+      - name: Scan and gate both platforms of the release-shaped archive
+        env:
+          GRYPE: ${{ steps.grype.outputs.cmd }}
+        run: |
+          set -euo pipefail
+          for arch in amd64 arm64; do
+            "$GRYPE" "oci-archive:$RUNNER_TEMP/monlook.oci.tar" --platform "linux/$arch" -o json > "grype-$arch.json"
+            bash scripts/check-image-vulnerabilities.sh "grype-$arch.json"
+          done
+      - name: Verify local digest-preserving promotion
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends skopeo
+          archive="oci-archive:$RUNNER_TEMP/monlook.oci.tar"
+          local_copy="oci:$RUNNER_TEMP/verified:monlook"
+          skopeo copy --all --preserve-digests "$archive" "$local_copy"
+          cmp <(skopeo inspect --raw "$archive") <(skopeo inspect --raw "$local_copy")
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: monlook-release-archive-grype
+          path: grype-*.json
