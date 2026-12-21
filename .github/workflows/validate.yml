@@ -15,17 +15,38 @@ jobs:
           go-version-file: go.mod
       - run: go test ./...
   container-build:
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: docker/setup-qemu-action@v4
-      - uses: docker/setup-buildx-action@v4
-      - uses: docker/build-push-action@v7
+      - name: Build the unchanged Alpine image
+        run: docker build --pull --no-cache -t monlook:security-candidate .
+      - name: Require patched BusyBox packages
+        run: |
+          set -euo pipefail
+          for package in busybox busybox-binsh ssl_client; do
+            version="$(docker run --rm --entrypoint /sbin/apk monlook:security-candidate info -v "$package" | sed -n "s/^$package-//p")"
+            test -n "$version"
+            relation="$(docker run --rm --entrypoint /sbin/apk monlook:security-candidate version -t "$version" 1.37.0-r35)"
+            test "$relation" = "=" || test "$relation" = ">"
+          done
+      - uses: anchore/scan-action/download-grype@11983a512817154c80a9db660c1a184be7513ed6
+        id: grype
         with:
-          context: .
-          platforms: linux/amd64,linux/arm64
-          outputs: type=oci,dest=${{ runner.temp }}/monlook.oci.tar
-          push: false
-          pull: true
+          grype-version: v0.122.1
+      - name: Scan the exact local image
+        env:
+          GRYPE: ${{ steps.grype.outputs.cmd }}
+        run: |
+          "$GRYPE" docker:monlook:security-candidate -o json > grype.json
+          bash scripts/check-image-vulnerabilities.sh grype.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: monlook-grype-${{ matrix.runner }}
+          path: grype.json
