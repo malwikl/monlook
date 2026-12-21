@@ -74,15 +74,46 @@ jobs:
         with:
           context: .
           platforms: linux/amd64,linux/arm64
-          push: true
+          push: false
           pull: true
+          no-cache: true
+          outputs: type=oci,dest=${{ runner.temp }}/monlook.oci.tar
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: MONLOOK_VERSION=${{ github.event.release.tag_name }}
           sbom: true
           provenance: mode=max
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+      - uses: anchore/scan-action/download-grype@11983a512817154c80a9db660c1a184be7513ed6
+        id: grype
+        if: steps.existing.outputs.published != 'true'
+        with:
+          grype-version: v0.122.1
+      - name: Scan both platforms in the exact release archive
+        if: steps.existing.outputs.published != 'true'
+        env:
+          GRYPE: ${{ steps.grype.outputs.cmd }}
+        run: |
+          set -euo pipefail
+          for arch in amd64 arm64; do
+            "$GRYPE" "oci-archive:$RUNNER_TEMP/monlook.oci.tar" --platform "linux/$arch" -o json > "grype-$arch.json"
+            bash scripts/check-image-vulnerabilities.sh "grype-$arch.json"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && steps.grype.outcome == 'success'
+        with:
+          name: release-grype
+          path: grype-*.json
+      - name: Promote the scanned archive without rebuilding
+        if: steps.existing.outputs.published != 'true'
+        env:
+          IMAGE: ${{ steps.release.outputs.image }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends skopeo
+          skopeo copy --all --preserve-digests --authfile "$HOME/.docker/config.json" \
+            "oci-archive:$RUNNER_TEMP/monlook.oci.tar" "docker://$IMAGE:$VERSION"
 
   latest:
     needs: publish
