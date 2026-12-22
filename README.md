@@ -1,7 +1,7 @@
 # Monlook
 
 Monlook is a read-only dashboard for one or more Monit instances. It polls
-`GET /_status?format=xml&level=full` on startup and every 60 seconds. Go renders
+`GET /_status2?format=xml&level=full` on startup and every 60 seconds. Go renders
 the dashboard as HTML. The reverse proxy handles browser authentication.
 
 ![Monlook dashboard overview with sample Monit data](docs/dashboard.png)
@@ -63,13 +63,13 @@ Leave `MONLOOK_DATA_DIR` empty to use the `monlook-data` named volume. To
 bind-mount a host directory, use an absolute path or a path starting with
 `./`, such as `MONLOOK_DATA_DIR=./monlook-data`.
 
-`PUID` and `PGID` default to `1000`, as in CookIndex. Set them in `.env` to
-match the owner of your data directory. For an existing volume owned by the
-original Monlook image, use `PUID=65532` and `PGID=65532`. The configured user
-needs read access to the read-only `config.yaml` mount and write access to
-`/data`. With `CHOWN_MODE=auto`, startup can take ownership of an empty,
-root-owned data directory. Use `CHOWN_MODE=none` to manage ownership yourself.
-`UMASK` sets the creation mask for new files and `TZ` sets the time zone.
+`PUID` and `PGID` default to `1000`. A new Docker-managed volume uses those
+IDs. The distroless container starts directly as the configured user and needs
+read access to `config.yaml` and write access to `/data`. For an existing
+volume, set the IDs to match its owner. For a bind mount or a new volume with
+custom IDs, provision the directory and any existing SQLite files with the
+appropriate ownership before startup. Remove legacy `CHOWN_MODE` and `UMASK`
+settings from `.env`. `TZ` sets the container time zone.
 
 ### Start or update Monlook
 
@@ -108,12 +108,15 @@ go test -buildvcs=false ./...
 ## Dashboard behavior
 
 - **Overview** shows a summary and recent status history for each server.
-  Categories appear when they have checks. Select a category to open its checks,
-  metrics, and program output. The theme
-  switch follows the browser preference by default and stores your choice in
-  the browser.
-- **Category ratings** use the last check result reported in Monit's status
-  field. An error is Critical, a change is Warning, and a category is Healthy
+  Monit service groups appear when they have checks. Checks with multiple
+  memberships appear in each group and count once in the server totals. Checks
+  without a group are hidden by default. Select **Show ungrouped checks**
+  beside a server’s alert totals to see them. Reports that omit group data use the
+  built-in categories. Select a group to open its checks, metrics, and program
+  output. The theme switch follows the browser preference by default and
+  stores your choice in the browser.
+- **Group ratings** use the last check result reported in Monit's status
+  field. An error is Critical, a change is Warning, and a group is Healthy
   when all its checks report OK. Resource ratings also require CPU, RAM,
   and swap readings. During an outage, ratings show Unavailable and the detail
   view retains the last successful report. Program output is displayed as

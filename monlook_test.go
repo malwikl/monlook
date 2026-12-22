@@ -25,7 +25,7 @@ func TestUnixSocketAndTCP(t *testing.T) {
 		user, password, ok := r.BasicAuth()
 		if !ok || user != "reader" || password != "socket test password" ||
 			r.Method != http.MethodGet || r.Host != "localhost" ||
-			r.URL.RequestURI() != "/_status?format=xml&level=full" {
+			r.URL.RequestURI() != "/_status2?format=xml&level=full" {
 			t.Errorf("unexpected Unix socket request: %s %s host %q, auth user %q", r.Method, r.URL, r.Host, user)
 			http.Error(w, "unexpected request", http.StatusBadRequest)
 			return
@@ -171,7 +171,7 @@ instances:
 	code := http.StatusOK
 	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		user, password, ok := r.BasicAuth()
-		if r.Method != "GET" || r.URL.RequestURI() != "/_status?format=xml&level=full" ||
+		if r.Method != "GET" || r.URL.RequestURI() != "/_status2?format=xml&level=full" ||
 			!ok || user != "reader" || password != "test password" {
 			t.Fatalf("unexpected Monit request %s %s", r.Method, r.URL)
 		}
@@ -282,6 +282,23 @@ instances:
 	if err != nil || len(rows) != 1 || rows[0].After != "Error" {
 		t.Fatalf("monitoring state changed status history: %+v, %v", rows, err)
 	}
+
+	response = strings.Replace(sample, "<service ", "<services><service ", 1)
+	response = strings.Replace(response, "</monit>", `</services><servicegroups>
+<servicegroup name="Storage"><service>root</service><service>filesystem-storage</service></servicegroup>
+<servicegroup name="Public"><service><![CDATA[web & mail]]></service><service>root</service></servicegroup>
+</servicegroups></monit>`, 1)
+	refresh()
+	overview = assertPage("/", "<strong>7</strong> OK", "Storage", "Public", "Ungrouped",
+		`<input type="checkbox" data-show-ungrouped>`, `data-ungrouped hidden class="area-link`,
+		`href="/server?instance=lab&amp;area=group-Storage"`)
+	if strings.Contains(overview, `area=certificates"`) {
+		t.Error("Monit group member also appears in an inferred category")
+	}
+	assertPage("/server?instance=lab&area=group-Storage", "Filesystem usage", "filesystem-storage", ">root<")
+	assertPage("/server?instance=lab&area=group-Public", "web%20%26%20mail", ">root<")
+	assertPage("/server?instance=lab&area=ungrouped", "backup-marker")
+	assertPage("/server?instance=lab&area=resources", `value="9"`)
 
 	response = "<monit><server><localhostname>lab</localhostname></server></monit>"
 	refresh()

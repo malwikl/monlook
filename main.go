@@ -98,6 +98,15 @@ type hostView struct {
 	Alerts         int
 }
 
+func (h hostView) HasUngroupedChecks() bool {
+	for _, area := range h.Groups {
+		if area.ID == "ungrouped" {
+			return area.HasChecks
+		}
+	}
+	return false
+}
+
 type view struct {
 	Hosts                       []hostView
 	Host                        *hostView
@@ -168,6 +177,50 @@ func (a *app) refresh(ctx context.Context, e endpoint) {
 	a.state[e.ID] = s
 }
 
+func (r *report) monitoringGroups() []group {
+	if r.ServiceGroups == nil {
+		groups := append([]group(nil), monitoringAreas...)
+		for _, c := range r.Checks {
+			category := c.Category()
+			for i := range groups {
+				if groups[i].ID == category {
+					groups[i].Checks = append(groups[i].Checks, c)
+					break
+				}
+			}
+		}
+		return groups
+	}
+
+	checks := make(map[string]check, len(r.Checks))
+	for _, c := range r.Checks {
+		checks[c.Name] = c
+	}
+	grouped := make(map[string]bool)
+	groups := []group{{ID: "resources", Name: "CPU, RAM & swap"}}
+	for _, native := range r.ServiceGroups.Groups {
+		area := group{ID: "group-" + native.Name, Name: native.Name}
+		members := make(map[string]bool)
+		for _, name := range native.Members {
+			if c, ok := checks[name]; ok && !members[name] {
+				area.Checks = append(area.Checks, c)
+				members[name] = true
+				grouped[name] = true
+			}
+		}
+		slices.SortFunc(area.Checks, func(a, b check) int { return strings.Compare(a.Name, b.Name) })
+		groups = append(groups, area)
+	}
+	slices.SortStableFunc(groups[1:], func(a, b group) int { return strings.Compare(a.Name, b.Name) })
+	ungrouped := group{ID: "ungrouped", Name: "Ungrouped"}
+	for _, c := range r.Checks {
+		if !grouped[c.Name] {
+			ungrouped.Checks = append(ungrouped.Checks, c)
+		}
+	}
+	return append(groups, ungrouped)
+}
+
 func (a *app) hosts() []hostView {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
@@ -179,15 +232,17 @@ func (a *app) hosts() []hostView {
 		} else if host.Report != nil {
 			host.State = "Reachable"
 		}
-		host.Groups = append([]group(nil), monitoringAreas...)
+		var resourceChecks []check
 		if host.Report != nil {
+			host.Groups = host.Report.monitoringGroups()
 			for _, c := range host.Report.Checks {
-				for i := range host.Groups {
-					area := &host.Groups[i]
-					if area.ID == c.Category() {
-						area.Checks = append(area.Checks, c)
-						break
-					}
+				if c.State().Label == "OK" {
+					host.OK++
+				} else {
+					host.Alerts++
+				}
+				if c.Type == 5 || (host.Report.ServiceGroups == nil && c.Category() == "system") {
+					resourceChecks = append(resourceChecks, c)
 				}
 				if c.System != nil {
 					if host.CPU == nil {
@@ -201,13 +256,15 @@ func (a *app) hosts() []hostView {
 					}
 				}
 			}
+		} else {
+			host.Groups = append([]group(nil), monitoringAreas...)
 		}
 		for i := range host.Groups {
 			area := &host.Groups[i]
 			checks := area.Checks
 			if area.ID == "resources" {
 				// Monit's system checks supply both the resource metrics and their alert state.
-				checks = host.Groups[0].Checks
+				checks = resourceChecks
 			}
 			area.HasChecks = len(checks) > 0
 			critical := false
@@ -237,10 +294,6 @@ func (a *app) hosts() []hostView {
 				area.Rating = "Incomplete"
 			default:
 				area.Rating = "Healthy"
-			}
-			if area.ID != "resources" {
-				host.OK += area.OK
-				host.Alerts += area.Alerts
 			}
 		}
 		result = append(result, host)

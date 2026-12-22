@@ -51,18 +51,21 @@
   </nav>
   {{end}}
   {{range .Hosts}}
-  <article class="host" id="host-{{.ID}}" aria-label="{{.Name}}">
+  <article class="host" id="host-{{.ID}}" data-host="{{.ID}}" aria-label="{{.Name}}">
     {{template "host-heading" .}}
     {{if .Report}}
     <div class="totals">
       <span><strong>{{.OK}}</strong> OK</span>
       <span><strong>{{.Alerts}}</strong> with alerts</span>
+      {{if .HasUngroupedChecks}}
+      <label class="ungrouped-toggle"><input type="checkbox" data-show-ungrouped> Show ungrouped checks</label>
+      {{end}}
     </div>
     {{end}}
     {{$host := .}}
     <nav class="area-summary" aria-label="{{.Name}} monitoring areas">
       {{range .Groups}}{{if .HasChecks}}
-      <a class="area-link{{if .Rating}} rating-{{lower .Rating}}{{end}}" href="/server?instance={{$host.ID}}&amp;area={{.ID}}">
+      <a {{if eq .ID "ungrouped"}}data-ungrouped hidden {{end}}class="area-link{{if .Rating}} rating-{{lower .Rating}}{{end}}" href="/server?instance={{$host.ID}}&amp;area={{.ID}}">
         <span>{{.Name}}</span>{{if .Rating}}<span class="badge {{lower .Rating}}">{{.Rating}}</span>{{end}}
         {{if not $host.Report}}
           <small>No data yet</small>
@@ -120,11 +123,11 @@
 
 {{define "server"}}
   <h1 class="sr-only">{{.Area.Name}}</h1>
-  <article class="host" aria-label="{{.Host.Name}}">
+  <article class="host" data-host="{{.Host.ID}}" aria-label="{{.Host.Name}}">
     {{template "host-heading" .Host}}
     {{$page := .}}
     <nav class="area-nav" aria-label="Monitoring areas">
-      {{range .Host.Groups}}{{if .HasChecks}}<a class="rated-link{{if .Rating}} rating-{{lower .Rating}}{{end}}" href="/server?instance={{$page.Host.ID}}&amp;area={{.ID}}" {{if eq .ID $page.Area.ID}}aria-current="page"{{end}}>{{.Name}}{{if .Rating}}<span class="rated-status">{{.Rating}}</span>{{end}}</a>{{end}}{{end}}
+      {{range .Host.Groups}}{{if .HasChecks}}<a {{if and (eq .ID "ungrouped") (ne .ID $page.Area.ID)}}data-ungrouped hidden {{end}}class="rated-link{{if .Rating}} rating-{{lower .Rating}}{{end}}" href="/server?instance={{$page.Host.ID}}&amp;area={{.ID}}" {{if eq .ID $page.Area.ID}}aria-current="page"{{end}}>{{.Name}}{{if .Rating}}<span class="rated-status">{{.Rating}}</span>{{end}}</a>{{end}}{{end}}
     </nav>
     <section class="category category-{{.Area.ID}}">
       {{if eq .Area.ID "resources"}}
@@ -135,7 +138,6 @@
       </div>
         {{else}}
       {{if and .Host.Report (not .Area.Checks)}}<p class="area-empty">Monit returned no checks for this area.</p>{{end}}
-      {{if eq .Area.ID "disk"}}
       {{with .Area.Filesystems}}
       <section class="filesystem-card" aria-label="Filesystem usage">
         <h2>Filesystem usage</h2>
@@ -154,7 +156,6 @@
           {{end}}
         </ul>
       </section>
-      {{end}}
       {{end}}
       <div class="checks">
       {{$instance := .Host.ID}}

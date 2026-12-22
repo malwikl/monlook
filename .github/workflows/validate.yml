@@ -24,38 +24,29 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Build the unchanged Alpine image
+      - name: Build the distroless image
         run: docker build --pull --no-cache -t monlook:security-candidate .
-      - name: Require patched BusyBox packages
+      - name: Smoke-test the non-root runtime with a fresh data volume
         run: |
           set -euo pipefail
-          docker run --rm --entrypoint /bin/busybox monlook:security-candidate cat /lib/apk/db/installed > installed.apkdb
-          for package in busybox busybox-binsh ssl_client; do
-            version="$(awk -v wanted="$package" '
-              BEGIN { RS=""; FS="\n" }
-              { name=""; ver="";
-                for (i=1; i<=NF; i++) {
-                  if ($i ~ /^P:/) name=substr($i,3);
-                  if ($i ~ /^V:/) ver=substr($i,3);
-                }
-                if (name == wanted) print ver;
-              }
-            ' installed.apkdb)"
-            if [[ -z "$version" && "$package" == ssl_client ]]; then
-              echo "Optional $package is not installed."
-              continue
-            fi
-            if [[ -z "$version" ]]; then
-              echo "::error::Required package $package is not installed."
-              exit 1
-            fi
-            relation="$(docker run --rm --entrypoint /sbin/apk monlook:security-candidate version -t "$version" 1.37.0-r35)"
-            echo "$package $version ($relation 1.37.0-r35)"
-            if [[ "$relation" != "=" && "$relation" != ">" ]]; then
-              echo "::error::$package must be at least 1.37.0-r35."
-              exit 1
-            fi
-          done
+          config="$RUNNER_TEMP/monlook-smoke.yaml"
+          cat > "$config" <<'EOF'
+          listen: "0.0.0.0:8080"
+          database: "/data/monlook.db"
+          instances:
+            - id: smoke
+              url: "http://127.0.0.1:2812"
+          EOF
+          chmod 0644 "$config"
+          container="$(docker run -d -p 127.0.0.1::8080 \
+            --mount "type=bind,source=$config,target=/etc/monlook/config.yaml,readonly" \
+            monlook:security-candidate)"
+          trap 'docker logs "$container"; docker rm -fv "$container" >/dev/null' EXIT
+          test "$(docker inspect --format '{{.Config.User}}' "$container")" = 1000:1000
+          address="$(docker port "$container" 8080/tcp)"
+          curl --fail --silent --show-error --retry 10 --retry-all-errors --max-time 3 --retry-delay 1 "http://$address/" >/dev/null
+          docker stop --time 15 "$container" >/dev/null
+          test "$(docker inspect --format '{{.State.ExitCode}}' "$container")" = 0
       - uses: anchore/scan-action/download-grype@11983a512817154c80a9db660c1a184be7513ed6
         id: grype
         with:

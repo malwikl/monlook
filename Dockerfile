@@ -7,14 +7,17 @@ RUN go mod download
 COPY *.go ./
 COPY web ./web
 ARG MONLOOK_VERSION=dev
-RUN CGO_ENABLED=1 go build -trimpath -ldflags="-s -w -X main.version=${MONLOOK_VERSION}" -o /monlook .
+RUN CGO_ENABLED=1 go build -trimpath -tags netgo,osusergo \
+    -ldflags="-s -w -linkmode external -extldflags -static -X main.version=${MONLOOK_VERSION}" \
+    -o /monlook . \
+    && install -d -m 0750 /runtime/data
 
-FROM ghcr.io/linuxserver/baseimage-alpine:3.24@sha256:9422d2bfe642ec27ee974bf58add50e4b3b9b5d15eeb41af0844e3cbc3e8f3e3
-RUN apk upgrade --no-cache \
-    && install -d -m 0750 /data
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+COPY --from=build --chown=1000:1000 /runtime/ /
 COPY --from=build --chown=0:0 --chmod=0555 /monlook /usr/local/bin/monlook
-COPY --chown=0:0 root/ /
-ENV PUID=1000 PGID=1000 UMASK=027 TZ=UTC CHOWN_MODE=auto \
-    S6_BEHAVIOUR_IF_STAGE2_FAILS=2 S6_SERVICES_GRACETIME=20000
+ENV TZ=UTC
+USER 1000:1000
 EXPOSE 8080
 VOLUME ["/data"]
+ENTRYPOINT ["/usr/local/bin/monlook"]
+CMD ["-config", "/etc/monlook/config.yaml"]

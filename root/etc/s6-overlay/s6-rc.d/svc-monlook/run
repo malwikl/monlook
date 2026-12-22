@@ -1,7 +1,0 @@
-#!/usr/bin/with-contenv bash
-set -euo pipefail
-
-umask "$UMASK"
-export HOME=/data
-exec s6-setuidgid abc /bin/busybox setpriv --nnp /usr/local/bin/monlook \
-    -config /etc/monlook/config.yaml

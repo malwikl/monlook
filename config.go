@@ -88,7 +88,7 @@ func readConfig(path string) (config, error) {
 			u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 			return out, fmt.Errorf("instance %q requires an HTTP(S) base URL", id)
 		}
-		u = u.JoinPath("_status")
+		u = u.JoinPath("_status2")
 		u.RawQuery = "format=xml&level=full"
 
 		e := endpoint{ID: id, Name: entry.Name, URL: u, UnixSocket: entry.UnixSocket, Username: entry.Username}

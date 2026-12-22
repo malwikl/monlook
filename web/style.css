@@ -94,6 +94,9 @@ small { color: var(--muted); display: block; font-size: 12px; }
 .badge.changed, .badge.warning, .badge.incomplete { color: var(--warning-text); background: var(--warning-bg); }
 .badge.error, .badge.critical, .badge.unavailable { color: var(--error-text); background: var(--error-bg); }
 .totals { border-block: 1px solid var(--border); display: flex; flex-wrap: wrap; gap: 10px 24px; color: var(--muted); background: var(--surface); }
+.ungrouped-toggle { display: inline-flex; align-items: center; gap: 6px; margin-inline-start: auto; cursor: pointer; }
+.ungrouped-toggle input { margin: 0; }
+[data-ungrouped][hidden] { display: none; }
 .totals strong { color: var(--text); font-variant-numeric: tabular-nums; }
 .checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); gap: 10px; }
 .check { border: 1px solid var(--border); background: var(--card); border-radius: 8px; padding: 12px 14px; min-width: 0; }

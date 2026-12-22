@@ -18,14 +18,22 @@ import (
 )
 
 type report struct {
-	XMLName     xml.Name `xml:"monit"`
-	Host        string   `xml:"server>localhostname"`
-	Version     string   `xml:"server>version"`
-	VersionAttr string   `xml:"version,attr"`
-	OS          string   `xml:"platform>name"`
-	Cores       int      `xml:"platform>cpu"`
-	Checks      []check  `xml:"service"`
-	Wrapped     []check  `xml:"services>service"`
+	XMLName       xml.Name `xml:"monit"`
+	Host          string   `xml:"server>localhostname"`
+	Version       string   `xml:"server>version"`
+	VersionAttr   string   `xml:"version,attr"`
+	OS            string   `xml:"platform>name"`
+	Cores         int      `xml:"platform>cpu"`
+	Checks        []check  `xml:"service"`
+	Wrapped       []check  `xml:"services>service"`
+	ServiceGroups *struct {
+		Groups []serviceGroup `xml:"servicegroup"`
+	} `xml:"servicegroups"`
+}
+
+type serviceGroup struct {
+	Name    string   `xml:"name,attr"`
+	Members []string `xml:"service"`
 }
 
 type check struct {
